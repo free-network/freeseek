@@ -124,11 +124,14 @@ Freenet node:
 - **Desktop:** use a running node on `127.0.0.1:7509` if there is one. Otherwise download `freenet` from the
   freenet-core GitHub release for the platform and run it as a second sidecar, supervised like rtc-node
   (its SHA256SUMS.txt is also signed: check the signature too).
-- **Android:** Freenet has no Android build. Proposed: a **directory proxy** over libp2p-rtc, `/freeseek/dir/1`.
-  Android clients ask any connected desktop peer that runs Freenet for directory/room state and hand it
-  their signed entry to publish. Entries are signed by their owner, so a proxy can withhold one but can't forge it.
-  Alternative: a user-configured remote Freenet WS URL.
-- No reachable Freenet and no proxy: show it in the UI, and browsing/searching peers already known still works.
+- **Android:** use the node of the [Freenet Android app](https://github.com/blue-terminal/freenet-android)
+  (runs the official `freenet` aarch64 binary and serves other apps on `127.0.0.1:7509`), the same code path
+  as "a running node" on desktop. If none answers, show a prompt linking its latest release.
+  Fallback if relying on that app proves flaky: ship the official `freenet-aarch64-unknown-linux-musl` binary in
+  the APK as `jniLibs/<abi>/libfreenet.so` and exec it from `nativeLibraryDir` (Android forbids exec of downloaded
+  files, so this one would be bundled, not downloaded). Known limit: on the x86_64 emulator the node doesn't
+  start (Android blocks `poll`), so Android E2E runs on a real arm64 device.
+- No reachable Freenet: show it in the UI, and browsing/searching peers already known still works.
 
 ## 5. UI (Slint)
 
@@ -149,7 +152,7 @@ scan progress, stats) · **Settings** (nick, download directory, upload slots, F
 5. Freenet client: publish/subscribe to the directory, user list.
 6. Slint UI over all of the above.
 7. Rooms + private messages.
-7b. Android: APK (cargo-ndk + Gradle), node service or shared-node path, directory proxy.
+7b. Android: APK (cargo-ndk + Gradle), rtc-node service or shared-node path, Freenet via the Freenet Android app.
 8. E2E test: two freeseek cores, each with an rtc-node sidecar (the downloaded nightly, cached in CI), on loopback, nested share tree with 100k files → search,
    browse paginated, download a folder recursively, compare bytes. Separate `--ignored` test against a
    local Freenet node for the directory round trip.
@@ -163,5 +166,4 @@ config, data and download dirs. CI builds Linux, macOS, Windows and the Android 
 2. Share visibility: everyone, or only buddies/trusted (libp2p-rtc has a trust graph)?
 3. Tor: allow onion-only mode for freeseek, or direct/relayed only? It affects transfer speed.
 4. Android node: A (freeseek loads its own node `.so`) or B (requires the libp2p-rtc Android app)?
-5. Freenet on Android: directory proxy over peers, or a user-configured remote Freenet URL?
-6. Intel Mac / Windows ARM: add those targets to libp2p-rtc's nightly CI, or leave them unsupported?
+5. Intel Mac / Windows ARM: add those targets to libp2p-rtc's nightly CI, or leave them unsupported?
