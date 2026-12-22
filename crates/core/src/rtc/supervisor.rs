@@ -47,7 +47,18 @@ fn spawn(bin: &std::path::Path, opts: &Options, ws: SocketAddr) -> Result<Child>
     let log_path = opts.state_dir.join("rtc-node.log");
     let log = std::fs::OpenOptions::new().create(true).append(true).open(&log_path)?;
     let reports = if opts.reports { "true" } else { "false" };
-    Command::new(bin)
+    let mut command = Command::new(bin);
+    // If freeseek dies without stopping it (killed, crashed), the kernel stops the node too.
+    // ponytail: Linux only; macOS and Windows have no such call, and an orphan lingers there.
+    #[cfg(target_os = "linux")]
+    // SAFETY: prctl is async-signal-safe, which is all pre_exec asks.
+    unsafe {
+        command.pre_exec(|| {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+            Ok(())
+        });
+    }
+    command
         .arg("--state-dir")
         .arg(&opts.state_dir)
         .args(["--ws-listen", &ws.to_string(), "--auto-update", "false", "--report", reports, "--crash-reports", reports])
