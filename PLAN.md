@@ -92,7 +92,7 @@ sends a path. Before sending, the uploader re-checks the file's `(size, mtime)`,
 sends `Error::Changed`.
 ponytail: no content hashing. Files are identified by name and size as in Soulseek; add BLAKE3 when cross-peer dedup or multi-source downloads are wanted.
 
-## 3. Search distribution — DECISION NEEDED
+## 3. Search distribution (decided: A)
 
 libp2p-rtc has no app-level pub/sub, neither in the library nor in rtc-node's WS protocol. Options:
 
@@ -147,6 +147,7 @@ scan progress, stats) · **Settings** (nick, download directory, upload slots, F
 
 1. Workspace skeleton, `types`, directory contract + unit tests (merge, signature, cap).
 2. Scanner + SQLite index + FTS search, plus the 1M-file benchmark test.
+3a. libp2p-rtc: `Node::subscribe/publish` + `topic_subscribe`/`topic_publish` ops + `topic` event, tests, PROTOCOL.md, nightly.
 3. rtc-node sidecar: download + verify + spawn + supervise + WS client (desktop); browse + search protocols (option A or B).
 4. Transfer protocol: queue, slots, resume, recursive folder download.
 5. Freenet client: publish/subscribe to the directory, user list.
@@ -160,10 +161,13 @@ scan progress, stats) · **Settings** (nick, download directory, upload slots, F
 Cross-platform: `std::path` everywhere, `/`-joined virtual paths on the wire, `directories` crate for
 config, data and download dirs. CI builds Linux, macOS, Windows and the Android APK.
 
-## Open questions
+## Decisions (2026-12-22)
 
-1. Search distribution: A (extend libp2p-rtc) or B (fan-out)?
-2. Share visibility: everyone, or only buddies/trusted (libp2p-rtc has a trust graph)?
-3. Tor: allow onion-only mode for freeseek, or direct/relayed only? It affects transfer speed.
-4. Android node: A (freeseek loads its own node `.so`) or B (requires the libp2p-rtc Android app)?
-5. Intel Mac / Windows ARM: add those targets to libp2p-rtc's nightly CI, or leave them unsupported?
+1. **Search:** option A. Add topic pub/sub to the libp2p-rtc library and rtc-node's WS protocol, released via nightly.
+   This lands in `~/libp2p-rtc` first (phase 3a), and freeseek needs a node that has it.
+2. **Android rtc-node:** option A. freeseek's own APK has a Kotlin `:node` service that downloads and loads `rtc-node-android-<abi>.so.gz`.
+3. **Share visibility:** per share root. Each root is `public` or `buddies`. Buddies are a local list of PeerIds (settings, Users tab).
+   Browse/search/xfer filter by the requesting PeerId, which libp2p authenticates. Search results and directory stats
+   count public roots only.
+4. **Intel Mac / Windows ARM:** unsupported. freeseek shows an error naming the platform.
+5. **Tor:** not decided; default direct/relayed. An onion-only toggle can come later.
