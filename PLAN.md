@@ -35,14 +35,24 @@ freeseek/
 
 freeseek never links libp2p-rtc. It runs `rtc-node` from the
 [nightly release](https://github.com/free-network/libp2p-rtc/releases/tag/nightly) and drives it
-over its WebSocket API (PROTOCOL.md, `/v1` with `--token`).
+over its WebSocket API, **protocol v3** (PROTOCOL.md, *Version 3*): `ws://127.0.0.1:<port>/v3`, subprotocol `libp2p-rtc.v3`.
+
+- `hello`: `version: 3`, `app: "freeseek"`, `regular: {tor: false}`, `onionOnly: false`,
+  `scopes: {protocols: ["/freeseek/"], status: true}` (+ `topics: ["/freeseek/"]` once pub/sub lands, see 3a).
+- Auth: the **`fs` challenge**. freeseek sends `auth.fsNonce`, checks the node's `proof` with HMAC-SHA256 over
+  `<state-dir>/auth-cookie` (`hmac` + `sha2`), then answers with its own proof. The cookie never crosses the socket,
+  and no secret goes on the command line, where the process list would show it. This works the same for the node
+  freeseek spawns (it knows the state dir) and on Android (same uid, app data dir).
+- A user who points freeseek at a node it didn't spawn (settings: node URL) gets the **`ui` challenge**: freeseek
+  opens the approve URL in the browser, waits for the `auth` event, and stores the returned grant token for later sessions.
+- If the reply carries `rejected`, or a request fails with `forbidden` or `unauthorized`, the UI shows it.
 
 **Desktop (Linux x86_64/aarch64, macOS aarch64, Windows x86_64):**
 1. Pick the asset from `std::env::consts::{OS, ARCH}`: `rtc-node-{linux,macos,windows}-<arch>[.exe]`.
    If the platform has no asset (Intel Mac, Windows ARM), show an error naming the platform instead of guessing.
 2. Download with `reqwest` (rustls) into `<data_dir>/rtc-node/`, check it against `SHA256SUMS` (`sha2`),
    set the executable bit on unix, and rename it into place atomically.
-3. Spawn it with `--state-dir <data_dir>/rtc-node/state --ws-listen 127.0.0.1:<free port> --token <random>`,
+3. Spawn it with `--state-dir <data_dir>/rtc-node/state --ws-listen 127.0.0.1:<free port>` (no `--token`; auth is v3 `fs`),
    `--report`/`--crash-reports` off by default (a settings toggle), log to a file.
 4. The supervisor holds the child, reconnects the WS when it drops, and respawns if the process exits.
    rtc-node updates itself hourly (it `exec`s the new binary in place and keeps its own trial and rollback),
@@ -147,7 +157,7 @@ scan progress, stats) · **Settings** (nick, download directory, upload slots, F
 
 1. Workspace skeleton, `types`, directory contract + unit tests (merge, signature, cap).
 2. Scanner + SQLite index + FTS search, plus the 1M-file benchmark test.
-3a. libp2p-rtc: `Node::subscribe/publish` + `topic_subscribe`/`topic_publish` ops + `topic` event, tests, PROTOCOL.md, nightly.
+3a. libp2p-rtc: `Node::subscribe/publish` + `topic_subscribe`/`topic_publish` ops + `topic` event + a v3 `scopes.topics` prefix scope, tests, PROTOCOL.md, nightly.
 3. rtc-node sidecar: download + verify + spawn + supervise + WS client (desktop); browse + search protocols (option A or B).
 4. Transfer protocol: queue, slots, resume, recursive folder download.
 5. Freenet client: publish/subscribe to the directory, user list.
