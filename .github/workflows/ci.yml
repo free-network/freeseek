@@ -52,7 +52,11 @@ jobs:
         run: cargo install cargo-ndk --locked
       - name: Build
         # The runner's NDK; `env.` in an expression only sees the workflow's own variables.
-        run: ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" ./android/build.sh
+        # Slint's Android backend compiles a Java helper against the newest platform's jar.
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          export ANDROID_JAR="$(ls -d "$ANDROID_HOME"/platforms/android-*/android.jar | sort -V | tail -1)"
+          ./android/build.sh
       - name: Upload
         uses: actions/upload-artifact@v5
         with:

@@ -83,7 +83,8 @@ a loaded machine; browsing stays in milliseconds, search in tens to hundreds of 
 Answering peers check a query's signature (searcher's node, domain `/freeseek/search/1`), age
 (5 min) and per-peer rate (20/min) before searching, so nobody can make peers send results (and
 open connections) to someone who didn't ask. Uploads take one of N slots in arrival order; the
-rest hear their place in the queue. Downloads write `<name>.part` and resume from its length.
+rest hear their place in the queue. Downloads write `<name>.part` and resume from its length; one
+that breaks off on the network tries again (after 2, 5 and 15 s), one the uploader refuses doesn't.
 
 ## Freenet
 

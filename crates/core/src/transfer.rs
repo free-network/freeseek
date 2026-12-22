@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, Result};
 use freeseek_types::wire::{self, FileInfo, Get, TransferError, TransferReply, CHUNK};
 use tokio::sync::{watch, Notify};
 
@@ -318,12 +318,21 @@ pub fn download(rtc: Rtc, transfers: Arc<Transfers>, request: DownloadRequest) -
     });
     let shared = transfers.clone();
     let task = tokio::spawn(async move {
-        let result = fetch(&rtc, &shared, id, &request).await;
+        // A connection that drops mid-transfer (the network changed, a relay went away) is
+        // worth a few more tries, each resuming from the .part file; a refusal isn't.
+        let mut result = fetch(&rtc, &shared, id, &request).await;
+        for wait in RETRIES {
+            let Err(Fail::Retry(e)) = &result else { break };
+            tracing::info!(error = %e, "download broke off; trying again in {wait:?}");
+            shared.update(id, |t| (t.state, t.speed) = (State::Connecting, 0));
+            tokio::time::sleep(wait).await;
+            result = fetch(&rtc, &shared, id, &request).await;
+        }
         shared.update(id, |t| {
             t.speed = 0;
             t.state = match result {
                 Ok(()) => State::Done,
-                Err(e) => State::Failed(e.to_string()),
+                Err(Fail::Retry(e) | Fail::Final(e)) => State::Failed(e.to_string()),
             }
         });
         shared.tasks.lock().expect("lock").remove(&id);
@@ -339,7 +348,28 @@ pub fn retry(rtc: Rtc, transfers: Arc<Transfers>, id: u64) -> Option<u64> {
     Some(download(rtc, transfers, request))
 }
 
-async fn fetch(rtc: &Rtc, transfers: &Transfers, id: u64, request: &DownloadRequest) -> Result<()> {
+/// Waits before each retry of a download that broke off.
+const RETRIES: [Duration; 3] = [Duration::from_secs(2), Duration::from_secs(5), Duration::from_secs(15)];
+
+/// Why a download stopped: worth another try, or not.
+enum Fail {
+    Retry(anyhow::Error),
+    Final(anyhow::Error),
+}
+
+impl<E: Into<anyhow::Error>> From<E> for Fail {
+    fn from(e: E) -> Self {
+        Fail::Retry(e.into())
+    }
+}
+
+macro_rules! refuse {
+    ($($arg:tt)*) => {
+        return Err(Fail::Final(anyhow!($($arg)*)))
+    };
+}
+
+async fn fetch(rtc: &Rtc, transfers: &Transfers, id: u64, request: &DownloadRequest) -> std::result::Result<(), Fail> {
     let size = request.file.size;
     if std::fs::metadata(&request.dest).is_ok_and(|m| m.len() == size) {
         transfers.update(id, |t| t.done = size);
@@ -364,9 +394,9 @@ async fn fetch(rtc: &Rtc, transfers: &Transfers, id: u64, request: &DownloadRequ
         let reply = ch.recv().await?.ok_or_else(|| anyhow!("the uploader closed the transfer"))?;
         match wire::decode::<TransferReply>(&reply)? {
             TransferReply::Queued { position } => transfers.update(id, |t| t.state = State::Queued(position)),
-            TransferReply::Start { size: theirs } if theirs != size => bail!("the file changed: {theirs} bytes, not {size}"),
+            TransferReply::Start { size: theirs } if theirs != size => refuse!("the file changed: {theirs} bytes, not {size}"),
             TransferReply::Start { .. } => break,
-            TransferReply::Error(e) => bail!("the uploader refused: {e:?}"),
+            TransferReply::Error(e) => refuse!("the uploader refused: {e:?}"),
         }
     }
     transfers.update(id, |t| t.state = State::Active);
@@ -374,7 +404,7 @@ async fn fetch(rtc: &Rtc, transfers: &Transfers, id: u64, request: &DownloadRequ
     while got < size {
         let chunk = ch.recv().await?.ok_or_else(|| anyhow!("the transfer ended at {got} of {size} bytes"))?;
         if got + chunk.len() as u64 > size {
-            bail!("the uploader sent more than {size} bytes");
+            refuse!("the uploader sent more than {size} bytes");
         }
         out.write_all(&chunk)?;
         got += chunk.len() as u64;
