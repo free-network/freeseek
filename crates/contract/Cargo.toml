@@ -4,6 +4,7 @@ description = "freeseek's Freenet contract: the user directory and chat rooms"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [lib]
 crate-type = ["cdylib", "rlib"]

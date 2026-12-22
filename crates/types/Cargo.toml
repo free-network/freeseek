@@ -4,6 +4,7 @@ description = "Types shared by freeseek, its Freenet contract and its peers"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 serde.workspace = true

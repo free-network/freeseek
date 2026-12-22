@@ -361,6 +361,11 @@ impl Rtc {
     }
 }
 
+/// The `PeerId` string of an ed25519 key (a directory entry's).
+pub fn peer_of_key(key: &freeseek_types::PublicKey) -> String {
+    bs58::encode(freeseek_types::peer_id_bytes(key)).into_string()
+}
+
 /// The ed25519 key inside a `PeerId` string (`12D3Koo…`), to check its app signatures.
 pub fn key_of_peer(peer: &str) -> Option<freeseek_types::PublicKey> {
     freeseek_types::key_of_peer_id(&bs58::decode(peer).into_vec().ok()?)

@@ -4,6 +4,7 @@ description = "freeseek without its UI: share index, peer protocols, transfers, 
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 anyhow = "1.0.105"

@@ -1,0 +1,199 @@
+import { Button, LineEdit, StandardTableView, TabWidget, CheckBox, SpinBox, HorizontalBox, VerticalBox, GroupBox, ListView } from "std-widgets.slint";
+
+export component AppWindow inherits Window {
+    title: "freeseek";
+    preferred-width: 1100px;
+    preferred-height: 720px;
+
+    in property <string> status: "Starting…";
+
+    // Search
+    in property <[[StandardListViewItem]]> search-rows;
+    in property <string> search-info;
+    callback search(string);
+    callback search-download(int);
+    callback search-download-folder(int);
+    callback search-browse(int);
+
+    // Browse
+    in property <string> browse-user;
+    in property <string> browse-path;
+    in property <[[StandardListViewItem]]> browse-rows;
+    in property <bool> browse-has-more;
+    callback browse-open(int);
+    callback browse-up();
+    callback browse-more();
+    callback browse-download(int);
+
+    // Transfers
+    in property <[[StandardListViewItem]]> transfer-rows;
+    callback transfer-cancel(int);
+    callback transfer-retry(int);
+    callback transfers-clear();
+
+    // Users
+    in property <[[StandardListViewItem]]> user-rows;
+    callback user-browse(int);
+    callback user-buddy(int);
+
+    // Rooms
+    in property <string> room;
+    in property <[string]> room-lines;
+    callback room-join(string);
+    callback room-say(string);
+
+    // Shares
+    in property <[[StandardListViewItem]]> share-rows;
+    in property <string> share-status;
+    callback share-add(string, string, bool);
+    callback share-remove(int);
+    callback share-toggle(int);
+    callback shares-rescan();
+
+    // Settings
+    in-out property <string> nick;
+    in-out property <string> download-dir;
+    in-out property <int> slots: 3;
+    in-out property <string> freenet-url;
+    callback settings-save();
+
+    in-out property <int> tab: 0;
+
+    VerticalBox {
+        TabWidget {
+            current-index <=> root.tab;
+            Tab {
+                title: "Search";
+                VerticalBox {
+                    HorizontalBox {
+                        query := LineEdit {
+                            placeholder-text: "words to find; -word to leave out";
+                            accepted(text) => { root.search(text); }
+                        }
+                        Button { text: "Search"; clicked => { root.search(query.text); } }
+                    }
+                    Text { text: root.search-info; }
+                    search-table := StandardTableView {
+                        columns: [{ title: "User" }, { title: "Folder" }, { title: "File" }, { title: "Size" }, { title: "Free slots" }];
+                        rows: root.search-rows;
+                    }
+                    HorizontalBox {
+                        Button { text: "Download file"; enabled: search-table.current-row >= 0; clicked => { root.search-download(search-table.current-row); } }
+                        Button { text: "Download folder"; enabled: search-table.current-row >= 0; clicked => { root.search-download-folder(search-table.current-row); } }
+                        Button { text: "Browse user"; enabled: search-table.current-row >= 0; clicked => { root.search-browse(search-table.current-row); } }
+                    }
+                }
+            }
+            Tab {
+                title: "Browse";
+                VerticalBox {
+                    Text { text: root.browse-user == "" ? "Browse a user from Search or Users." : root.browse-user; font-weight: 700; }
+                    HorizontalBox {
+                        Button { text: "Up"; clicked => { root.browse-up(); } }
+                        Text { text: root.browse-path == "" ? "/" : root.browse-path; vertical-alignment: center; }
+                    }
+                    browse-table := StandardTableView {
+                        columns: [{ title: "Name" }, { title: "Size" }];
+                        rows: root.browse-rows;
+                    }
+                    HorizontalBox {
+                        Button { text: "Open"; enabled: browse-table.current-row >= 0; clicked => { root.browse-open(browse-table.current-row); } }
+                        Button { text: "Download"; enabled: browse-table.current-row >= 0; clicked => { root.browse-download(browse-table.current-row); } }
+                        Button { text: "More"; enabled: root.browse-has-more; clicked => { root.browse-more(); } }
+                    }
+                }
+            }
+            Tab {
+                title: "Transfers";
+                VerticalBox {
+                    transfer-table := StandardTableView {
+                        columns: [{ title: "" }, { title: "User" }, { title: "File" }, { title: "Progress" }, { title: "Speed" }, { title: "State" }];
+                        rows: root.transfer-rows;
+                    }
+                    HorizontalBox {
+                        Button { text: "Cancel"; enabled: transfer-table.current-row >= 0; clicked => { root.transfer-cancel(transfer-table.current-row); } }
+                        Button { text: "Retry"; enabled: transfer-table.current-row >= 0; clicked => { root.transfer-retry(transfer-table.current-row); } }
+                        Button { text: "Clear finished"; clicked => { root.transfers-clear(); } }
+                    }
+                }
+            }
+            Tab {
+                title: "Users";
+                VerticalBox {
+                    user-table := StandardTableView {
+                        columns: [{ title: "Nick" }, { title: "Files" }, { title: "Shared" }, { title: "Seen" }, { title: "Buddy" }];
+                        rows: root.user-rows;
+                    }
+                    HorizontalBox {
+                        Button { text: "Browse"; enabled: user-table.current-row >= 0; clicked => { root.user-browse(user-table.current-row); } }
+                        Button { text: "Buddy / not buddy"; enabled: user-table.current-row >= 0; clicked => { root.user-buddy(user-table.current-row); } }
+                    }
+                }
+            }
+            Tab {
+                title: "Rooms";
+                VerticalBox {
+                    HorizontalBox {
+                        room-name := LineEdit { placeholder-text: "room"; text: "lobby"; }
+                        Button { text: "Join"; clicked => { root.room-join(room-name.text); } }
+                        Text { text: root.room == "" ? "" : "in " + root.room; vertical-alignment: center; }
+                    }
+                    ListView {
+                        for line in root.room-lines: Text { text: line; wrap: word-wrap; }
+                    }
+                    HorizontalBox {
+                        say := LineEdit {
+                            placeholder-text: "say something";
+                            enabled: root.room != "";
+                            accepted(text) => { root.room-say(text); say.text = ""; }
+                        }
+                        Button { text: "Send"; enabled: root.room != ""; clicked => { root.room-say(say.text); say.text = ""; } }
+                    }
+                }
+            }
+            Tab {
+                title: "Shares";
+                VerticalBox {
+                    Text { text: root.share-status; }
+                    share-table := StandardTableView {
+                        columns: [{ title: "Name" }, { title: "Folder" }, { title: "Who sees it" }];
+                        rows: root.share-rows;
+                    }
+                    HorizontalBox {
+                        Button { text: "Remove"; enabled: share-table.current-row >= 0; clicked => { root.share-remove(share-table.current-row); } }
+                        Button { text: "Public / buddies only"; enabled: share-table.current-row >= 0; clicked => { root.share-toggle(share-table.current-row); } }
+                        Button { text: "Rescan all"; clicked => { root.shares-rescan(); } }
+                    }
+                    GroupBox {
+                        title: "Share a folder (and everything below it)";
+                        HorizontalBox {
+                            share-name := LineEdit { placeholder-text: "name peers see"; }
+                            share-path := LineEdit { placeholder-text: "folder path"; }
+                            share-public := CheckBox { text: "Public"; checked: true; }
+                            Button {
+                                text: "Share";
+                                clicked => {
+                                    root.share-add(share-name.text, share-path.text, share-public.checked);
+                                    share-name.text = "";
+                                    share-path.text = "";
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Tab {
+                title: "Settings";
+                VerticalBox {
+                    alignment: start;
+                    HorizontalBox { Text { text: "Nick"; min-width: 140px; vertical-alignment: center; } LineEdit { text <=> root.nick; } }
+                    HorizontalBox { Text { text: "Download folder"; min-width: 140px; vertical-alignment: center; } LineEdit { text <=> root.download-dir; } }
+                    HorizontalBox { Text { text: "Upload slots"; min-width: 140px; vertical-alignment: center; } SpinBox { minimum: 1; maximum: 20; value <=> root.slots; } }
+                    HorizontalBox { Text { text: "Freenet node"; min-width: 140px; vertical-alignment: center; } LineEdit { text <=> root.freenet-url; } }
+                    HorizontalBox { Button { text: "Save"; clicked => { root.settings-save(); } } }
+                }
+            }
+        }
+        Text { text: root.status; color: #888; }
+    }
+}
