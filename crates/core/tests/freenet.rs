@@ -70,9 +70,11 @@ async fn peers_find_each_other_in_the_directory_and_chat() {
     let wait_for = |nicks: &'static [&'static str]| {
         let mut rx = seen_by_a.clone();
         async move {
-            let found = timeout(SLOW, rx.wait_for(|users| nicks.iter().all(|n| users.iter().any(|u| u.profile.nick == *n)))).await;
-            let shown: Vec<String> = rx.borrow().iter().map(|u| u.profile.nick.clone()).collect();
-            found.unwrap_or_else(|_| panic!("A's directory never showed {nicks:?}, only {shown:?}")).unwrap().clone()
+            let found = timeout(SLOW, rx.wait_for(|users| nicks.iter().all(|n| users.iter().any(|u| u.profile.nick == *n)))).await.map(|r| r.expect("A's directory ended").clone());
+            found.unwrap_or_else(|_| {
+                let shown: Vec<String> = rx.borrow().iter().map(|u| u.profile.nick.clone()).collect();
+                panic!("A's directory never showed {nicks:?}, only {shown:?}")
+            })
         }
     };
     let users = wait_for(&["alice", "bob"]).await;
