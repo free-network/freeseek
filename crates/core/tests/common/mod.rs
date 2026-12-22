@@ -12,6 +12,7 @@ use tokio::time::timeout;
 pub const T: Duration = Duration::from_secs(30);
 
 pub async fn node(dir: &std::path::Path) -> (Supervisor, Rtc) {
+    let _ = tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).try_init();
     let opts = Options {
         bin_dir: std::env::temp_dir().join("freeseek-test-bin"),
         state_dir: dir.to_owned(),
