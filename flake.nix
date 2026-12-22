@@ -46,7 +46,7 @@
               config = { allowUnfree = true; android_sdk.accept_license = true; };
             }).androidenv.composeAndroidPackages {
               includeNDK = true;
-              platformVersions = [ "36" ];
+              platformVersions = [ "37" ];
               buildToolsVersions = [ "36.0.0" ];
             };
           in
@@ -61,7 +61,7 @@
             ANDROID_HOME = "${sdk.androidsdk}/libexec/android-sdk";
             # Slint's Android backend compiles a Java helper against it; its lookup doesn't
             # follow the SDK's symlinked platforms.
-            ANDROID_JAR = "${sdk.androidsdk}/libexec/android-sdk/platforms/android-36/android.jar";
+            ANDROID_JAR = "${sdk.androidsdk}/libexec/android-sdk/platforms/android-37.0/android.jar";
             ANDROID_NDK_HOME = "${sdk.ndk-bundle}/libexec/android-sdk/ndk-bundle";
           };
       });
