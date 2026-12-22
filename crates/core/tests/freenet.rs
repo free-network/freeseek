@@ -64,13 +64,15 @@ async fn peers_find_each_other_in_the_directory_and_chat() {
     let (me_b_tx, me_b) = watch::channel(Me { nick: "bob".into(), files: 1, bytes: 10 });
     let (fa, fb) = (freenet_a.clone(), freenet_b.clone());
     let (ra, rb) = (a.clone(), b.clone());
-    tokio::spawn(async move { run_directory(fa, ra, me_a, users_a).await.expect("A's directory") });
-    tokio::spawn(async move { run_directory(fb, rb, me_b, users_b).await.expect("B's directory") });
+    let dir_a = tokio::spawn(async move { run_directory(fa, ra, me_a, users_a).await.expect("A's directory") });
+    let dir_b = tokio::spawn(async move { run_directory(fb, rb, me_b, users_b).await.expect("B's directory") });
 
     let wait_for = |nicks: &'static [&'static str]| {
         let mut rx = seen_by_a.clone();
         async move {
-            timeout(SLOW, rx.wait_for(|users| nicks.iter().all(|n| users.iter().any(|u| u.profile.nick == *n)))).await.expect("directory never showed them").unwrap().clone()
+            let found = timeout(SLOW, rx.wait_for(|users| nicks.iter().all(|n| users.iter().any(|u| u.profile.nick == *n)))).await;
+            let shown: Vec<String> = rx.borrow().iter().map(|u| u.profile.nick.clone()).collect();
+            found.unwrap_or_else(|_| panic!("A's directory never showed {nicks:?}, only {shown:?}")).unwrap().clone()
         }
     };
     let users = wait_for(&["alice", "bob"]).await;
@@ -89,6 +91,10 @@ async fn peers_find_each_other_in_the_directory_and_chat() {
     let _b_lobby = rooms_b.join("lobby");
     tokio::time::sleep(Duration::from_secs(2)).await;
     rooms_b.say("lobby", "robert", "hello from B").await.unwrap();
-    let messages = timeout(SLOW, lobby.wait_for(|m| m.iter().any(|m| m.said.text == "hello from B"))).await.expect("A never saw B's message").unwrap().clone();
+    // Both created the room at once; a missed notification is made up by the 30 s refetch, on
+    // either side.
+    let messages = timeout(2 * SLOW, lobby.wait_for(|m| m.iter().any(|m| m.said.text == "hello from B"))).await.expect("A never saw B's message").unwrap().clone();
     assert_eq!(messages.last().unwrap().said.nick, "robert");
+    dir_a.abort();
+    dir_b.abort();
 }

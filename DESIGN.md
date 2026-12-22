@@ -110,6 +110,8 @@ node on `127.0.0.1:7509` (the default URL), as on desktops with a local node.
 - The directory can be flooded with Sybil entries for a week; proof-of-work per entry or
   sharding by PeerId prefix when that happens.
 - Files are identified by name and size, not content hash: no multi-source downloads.
+- The 30 s refetch moves whole states: fine for thousands of directory entries, not for the 10 000
+  cap on a slow link. Sync by summary and delta (the contract has both) when that matters.
 - Upload slots and the Freenet URL apply on restart.
 - Android: sharing folders outside the app needs "All files access" granted in Settings by hand.
 - A node freeseek didn't start (the `ui` challenge) is supported by the client, not yet by the UI.
