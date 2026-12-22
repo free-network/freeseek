@@ -1,0 +1,123 @@
+# freeseek design
+
+Soulseek-style file sharing: search the network, browse a user's shares folder by folder,
+download files or whole folders (queued, resumable), chat in rooms. Rust; Slint UI on Linux,
+macOS, Windows and Android. Freenet finds people; libp2p-rtc moves the data.
+
+## Pieces
+
+| Concern | Where | Code |
+|---|---|---|
+| Who is online: nick, PeerId, libp2p-rtc hint, share totals | Freenet contract, one per week | `crates/types/src/directory.rs`, `crates/core/src/freenet.rs` |
+| Chat rooms | Freenet contract, one per room and day | `crates/types/src/room.rs` |
+| File index | local SQLite + FTS5, never published | `crates/core/src/index.rs` |
+| Search | signed query flooded on a libp2p-rtc app topic, results on a channel back | `crates/core/src/peer.rs` |
+| Browse, transfers | libp2p-rtc message channels | `crates/core/src/peer.rs`, `transfer.rs` |
+| The node | rtc-node from libp2p-rtc's nightly release, driven over its v3 WebSocket API | `crates/core/src/rtc/` |
+| UI | Slint; tokio runtime beside the UI thread | `crates/app/` |
+
+```
+crates/types     shared types: signed items, contract params, wire messages (wasm-safe)
+crates/contract  the Freenet contract (wasm; built artifact in crates/core/contract/)
+crates/core      index, rtc-node supervisor + client, peer protocols, transfers, Freenet client
+crates/app       Slint app (desktop binary; cdylib with android_main for Android)
+android/         APK: NativeActivity for the Rust UI + NodeService running rtc-node
+```
+
+## rtc-node
+
+freeseek doesn't link libp2p-rtc. Desktops download `rtc-node-<os>-<arch>` from the
+[nightly release](https://github.com/free-network/libp2p-rtc/releases/tag/nightly), check it against
+`SHA256SUMS`, and run it as a child with `--auto-update false` (on Windows rtc-node's self-update
+restarts as a new process, which a supervisor can't follow): freeseek checks hourly and swaps the
+binary while no transfer runs. Intel Macs and Windows on ARM have no nightly build: unsupported.
+`FREESEEK_RTC_NODE` runs a given binary instead (tests, local libp2p-rtc builds).
+
+Android can't exec a downloaded file but can load one as a library: `NodeService` (adapted from
+libp2p-rtc's Android app) downloads `rtc-node-android-<abi>.so.gz`, checks it, and loads it in its own
+`:node` process, with the same hourly update, trial and rollback. It listens on `127.0.0.1:7711`
+(libp2p-rtc's own app uses 7700).
+
+Sessions use protocol v3 with the `fs` challenge: freeseek proves it can read the node's
+`auth-cookie` (HMAC over both nonces; the cookie never crosses the socket, nothing secret goes on a
+command line). Scopes: `protocols`, `topics` and `sign` under `/freeseek/`, and `status`. A node
+restart ends the session; freeseek reconnects and starts its protocols again.
+
+libp2p-rtc gained three things for freeseek (all in the nightly):
+- **App topics** (`topic_subscribe`, `topic_publish`, `topic` events): gossipsub under the node's
+  own namespace.
+- **Topic relaying**: peers behind NAT ask their relays to carry their topics; relays find each
+  other as DHT providers of a topic and connect, and charge the publisher (size × fan-out) in the
+  circuit ledger when they don't use the topic themselves.
+- **App signatures** (`sign`, `verify`): the node's key signs app data behind a fixed prefix and an
+  app domain, so peers can tie data to a PeerId and no app can forge the node's own records.
+
+## Share index
+
+Shares are folders under a name peers see (no absolute paths leave the machine), each `public` or
+`buddies` (a local list of PeerIds). A scan walks a share recursively in parallel (jwalk, symlinks
+not followed, non-UTF-8 names skipped) into SQLite in one transaction on its own connection, so
+browsing goes on during it (WAL). Rescans touch only changed files (size, mtime) and drop what's
+gone. Tables: `roots`, `dirs` (tree, with each folder's virtual path), `files`, and `files_fts`
+(FTS5 over "folder path/name", diacritics folded). Schema changes go through
+`rusqlite_migration`.
+
+Peers browse a folder a page (500 entries) at a time and walk a folder's subtree for whole-folder
+downloads. A download names a file by id; the uploader resolves it from its own index, checks the
+file is still a regular file inside its share (not swapped for a symlink) and unchanged, and only
+then sends it. Downloaded paths a peer names are checked component by component
+(`wire::safe_components`: no `..`, roots, drives, separators, reserved Windows names).
+
+Measured (`crates/core/tests/index_scale.rs`): 100 000 files scan in ~6 s, a million in ~60 s on
+a loaded machine; browsing stays in milliseconds, search in tens to hundreds of milliseconds.
+
+## Peer protocols (postcard over message channels)
+
+| Protocol | |
+|---|---|
+| `/freeseek/browse/1` | `List{dir, offset}` → `DirPage`; `Walk{dir, offset}` → files under it |
+| topic `/freeseek/search/1` | `SignedQuery{query, sig}`: text, searcher's PeerId and hint, time |
+| `/freeseek/results/1` | the answering peer opens it to the searcher: `Results` batches |
+| `/freeseek/transfer/1` | `Get{file, offset}` → `Queued{position}`… `Start{size}`, chunks, close |
+
+Answering peers check a query's signature (searcher's node, domain `/freeseek/search/1`), age
+(5 min) and per-peer rate (20/min) before searching, so nobody can make peers send results (and
+open connections) to someone who didn't ask. Uploads take one of N slots in arrival order; the
+rest hear their place in the queue. Downloads write `<name>.part` and resume from its length.
+
+## Freenet
+
+One wasm contract; its parameters say which instance: `Directory{network, week}` or
+`Room{network, name, day}`. State is a list of signed items, merged newest-wins per id under a cap
+(10 000 entries, 500 messages): commutative and idempotent. Entries and messages are signed by the
+author's rtc-node (app signatures), so they're bound to its PeerId and can't be forged; the
+contract checks every signature. Weekly and daily contracts bound how long stale or flooded items
+last, since a contract has no clock.
+
+The client keeps one connection per app and reconnects; it fetches what it watches, creates the
+contract if nobody has (local nodes report that as an error), subscribes explicitly, and fetches
+again every 30 s because notifications don't always arrive. Updates wait until the node holds the
+contract. Our entry is re-signed when our nick, hint or totals change, and every 15 min.
+
+The contract's key is the hash of its wasm, committed as `crates/core/contract/freeseek_contract.wasm`:
+rebuilding it (`scripts/build-contract.sh`) moves every client to new contracts.
+
+On Android, Freenet comes from the [Freenet Android app](https://github.com/blue-terminal/freenet-android)'s
+node on `127.0.0.1:7509` (the default URL), as on desktops with a local node.
+
+## Limits (deliberate, for now)
+
+- The directory can be flooded with Sybil entries for a week; proof-of-work per entry or
+  sharding by PeerId prefix when that happens.
+- Files are identified by name and size, not content hash: no multi-source downloads.
+- Upload slots and the Freenet URL apply on restart.
+- Android: sharing folders outside the app needs "All files access" granted in Settings by hand.
+- A node freeseek didn't start (the `ui` challenge) is supported by the client, not yet by the UI.
+
+## Testing
+
+`cargo test --workspace` runs unit tests, the index at 100 000 files, the rtc-node client against
+real nodes, and the end-to-end test: two peers with their own rtc-nodes and indexes search,
+browse, download a file (resuming) and folders recursively through one upload slot, and see
+buddies-only shares once allowed (`crates/core/tests/e2e.rs`). With the `freenet` binary:
+`cargo test --test freenet -- --ignored` (directory and rooms through a local Freenet node).

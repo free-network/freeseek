@@ -36,6 +36,34 @@
           ] ++ runtimeLibs pkgs;
           LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (runtimeLibs pkgs);
         };
+
+        # The APK: `nix develop .#android -c ./android/build.sh` (the Rust UI library with
+        # cargo-ndk, then Gradle).
+        android =
+          let
+            sdk = (import nixpkgs {
+              inherit (pkgs.stdenv.hostPlatform) system;
+              config = { allowUnfree = true; android_sdk.accept_license = true; };
+            }).androidenv.composeAndroidPackages {
+              includeNDK = true;
+              platformVersions = [ "36" ];
+              buildToolsVersions = [ "36.0.0" ];
+            };
+          in
+          pkgs.mkShell {
+            packages = [
+              ((rust-overlay.lib.mkRustBin { } pkgs).stable.latest.minimal.override {
+                targets = [ "aarch64-linux-android" "x86_64-linux-android" ];
+              })
+              pkgs.cargo-ndk
+              pkgs.jdk17
+            ];
+            ANDROID_HOME = "${sdk.androidsdk}/libexec/android-sdk";
+            # Slint's Android backend compiles a Java helper against it; its lookup doesn't
+            # follow the SDK's symlinked platforms.
+            ANDROID_JAR = "${sdk.androidsdk}/libexec/android-sdk/platforms/android-36/android.jar";
+            ANDROID_NDK_HOME = "${sdk.ndk-bundle}/libexec/android-sdk/ndk-bundle";
+          };
       });
     };
 }

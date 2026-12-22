@@ -20,3 +20,15 @@ tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 
 [build-dependencies]
 slint-build = "1.19.1"
+
+[lib]
+name = "freeseek"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "freeseek"
+path = "src/main.rs"
+
+[target.'cfg(target_os = "android")'.dependencies]
+slint = { version = "1.19.1", features = ["backend-android-activity-06"] }
+android-activity = { version = "0.6", features = ["native-activity"] }

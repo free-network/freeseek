@@ -46,12 +46,35 @@ impl Default for Config {
     }
 }
 
+/// Where rtc-node comes from.
+pub enum NodeSource {
+    /// Download the nightly and run it as a child process (desktops).
+    Spawn,
+    /// One that runs already, at this `/v3` URL, in a state dir we can read (Android's
+    /// `NodeService`).
+    Url(String),
+}
+
+/// `NodeService` runs rtc-node with this `ws-listen` (not 7700: libp2p-rtc's own app uses that).
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub const ANDROID_NODE_URL: &str = "ws://127.0.0.1:7711/v3";
+
+static DATA_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Keeps settings and data in `dir` (Android: the app's internal storage).
+pub fn set_data_dir(dir: PathBuf) {
+    let _ = DATA_DIR.set(dir);
+}
+
 pub struct Paths {
     pub config: PathBuf,
     pub data: PathBuf,
 }
 
 pub fn paths() -> Paths {
+    if let Some(dir) = DATA_DIR.get() {
+        return Paths { config: dir.clone(), data: dir.clone() };
+    }
     match directories::ProjectDirs::from("net", "free-network", "freeseek") {
         Some(dirs) => Paths { config: dirs.config_dir().to_owned(), data: dirs.data_dir().to_owned() },
         None => {
@@ -139,21 +162,29 @@ impl Services {
     }
 
     /// Starts rtc-node and keeps a session with it, the peer protocols on top, and Freenet.
-    pub async fn run(self: Arc<Self>) -> Result<()> {
+    pub async fn run(self: Arc<Self>, node: NodeSource) -> Result<()> {
         let p = paths();
         let config = self.config();
-        self.status.send_replace("Getting rtc-node from the libp2p-rtc nightly release…".into());
-        let transfers = self.transfers.clone();
-        let supervisor = Supervisor::start(Options {
-            bin_dir: p.data.join("rtc-node"),
-            state_dir: p.data.join("rtc-node").join("state"),
-            reports: config.reports,
-            idle: Arc::new(move || transfers.idle()),
-            binary: std::env::var_os("FREESEEK_RTC_NODE").map(Into::into),
-            extra_args: Vec::new(),
-        })
-        .await
-        .context("starting rtc-node")?;
+        // Held for as long as we run: dropping it stops the node.
+        let (_supervisor, url) = match node {
+            NodeSource::Spawn => {
+                self.status.send_replace("Getting rtc-node from the libp2p-rtc nightly release…".into());
+                let transfers = self.transfers.clone();
+                let supervisor = Supervisor::start(Options {
+                    bin_dir: p.data.join("rtc-node"),
+                    state_dir: p.data.join("rtc-node").join("state"),
+                    reports: config.reports,
+                    idle: Arc::new(move || transfers.idle()),
+                    binary: std::env::var_os("FREESEEK_RTC_NODE").map(Into::into),
+                    extra_args: Vec::new(),
+                })
+                .await
+                .context("starting rtc-node")?;
+                let url = supervisor.url();
+                (Some(supervisor), url)
+            }
+            NodeSource::Url(url) => (None, url),
+        };
 
         let freenet = Freenet::start(config.freenet_url.clone());
         let mut up = freenet.connected();
@@ -169,7 +200,7 @@ impl Services {
 
         loop {
             self.status.send_replace("Connecting to rtc-node…".into());
-            let rtc = connect(&supervisor).await;
+            let rtc = connect(&url).await;
             let peer = Peer::start(rtc.clone(), self.index.clone(), self.settings.clone(), self.transfers.clone(), config.slots).await?;
             self.peer.send_replace(Some(peer));
             self.rooms.send_replace(Some(Rooms::new(freenet.clone(), rtc.clone())));
@@ -184,9 +215,9 @@ impl Services {
     }
 }
 
-async fn connect(supervisor: &Supervisor) -> Rtc {
+async fn connect(url: &str) -> Rtc {
     loop {
-        match Rtc::connect(&supervisor.url(), "freeseek", Auth::Cookie, |_| {}).await {
+        match Rtc::connect(url, "freeseek", Auth::Cookie, |_| {}).await {
             Ok((rtc, _)) => return rtc,
             Err(e) => {
                 tracing::debug!(error = %e, "rtc-node not ready yet");

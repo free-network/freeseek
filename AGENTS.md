@@ -1,0 +1,10 @@
+# freeseek: notes for agents
+
+- Read DESIGN.md first and keep it current with what you change.
+- `cargo test --workspace` must pass. Tests run real rtc-nodes: `FREESEEK_RTC_NODE=<path>` uses a
+  local libp2p-rtc build instead of the nightly. On NixOS build inside `nix develop`.
+- Never rebuild `crates/core/contract/freeseek_contract.wasm` casually: its hash is every
+  contract's key (DESIGN.md, Freenet).
+- Index schema changes go through a new `rusqlite_migration` step in `crates/core/src/index.rs`.
+- Anything a peer sends is untrusted: paths through `wire::safe_components`, files through
+  `Index::resolve`, queries through the signature, age and rate checks in `peer.rs`.
