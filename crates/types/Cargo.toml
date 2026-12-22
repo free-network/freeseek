@@ -1,0 +1,15 @@
+[package]
+name = "freeseek-types"
+description = "Types shared by freeseek, its Freenet contract and its peers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+postcard.workspace = true
+ed25519-dalek.workspace = true
+
+[dev-dependencies]
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+rand = "0.8"
