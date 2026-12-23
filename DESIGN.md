@@ -90,7 +90,8 @@ that breaks off on the network tries again (after 2, 5 and 15 s), one the upload
 
 One wasm contract; its parameters say which instance: `Directory{network, week}` or
 `Room{network, name, day}`. State is a list of signed items, merged newest-wins per id under a cap
-(10 000 entries, 500 messages): commutative and idempotent. Entries and messages are signed by the
+(10 000 entries, 500 messages): commutative and idempotent. "Newer" is strictly later `seen`, in seconds, so
+the client never signs its entry at or before its last one (two changes in a second keep both). Entries and messages are signed by the
 author's rtc-node (app signatures), so they're bound to its PeerId and can't be forged; the
 contract checks every signature. Weekly and daily contracts bound how long stale or flooded items
 last, since a contract has no clock.

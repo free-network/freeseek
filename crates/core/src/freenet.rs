@@ -291,9 +291,11 @@ pub struct Me {
     pub bytes: u64,
 }
 
-async fn signed_entry(rtc: &Rtc, me: &Me) -> Result<Entry> {
+/// Signs our entry later than `after`, our last one: an entry only replaces one it's newer
+/// than, to the second, so two changes within a second would otherwise lose the second.
+async fn signed_entry(rtc: &Rtc, me: &Me, after: u64) -> Result<Entry> {
     let key = crate::rtc::client::key_of_peer(&rtc.peer_id()).ok_or_else(|| anyhow!("our node's id carries no ed25519 key"))?;
-    let profile = Profile { nick: me.nick.clone(), hint: rtc.hint().borrow().clone(), files: me.files, bytes: me.bytes, seen: now() };
+    let profile = Profile { nick: me.nick.clone(), hint: rtc.hint().borrow().clone(), files: me.files, bytes: me.bytes, seen: now().max(after + 1) };
     let sig = rtc.sign(DIRECTORY_DOMAIN, &Entry::signed_data(&profile)).await?;
     Ok(Entry { key, profile, sig })
 }
@@ -301,11 +303,13 @@ async fn signed_entry(rtc: &Rtc, me: &Me) -> Result<Entry> {
 /// Keeps our entry in this week's directory and the directory's users in `users` (those seen
 /// within [`STALE_AFTER_SECS`], newest first).
 pub async fn run_directory(freenet: Freenet, rtc: Rtc, mut me: watch::Receiver<Me>, users: watch::Sender<Vec<Entry>>) -> Result<()> {
+    let mut last_seen = 0;
     loop {
         let week = freeseek_types::week(now());
         let params = Params::directory(week);
         let current = me.borrow_and_update().clone();
-                let entry = signed_entry(&rtc, &current).await?;
+        let entry = signed_entry(&rtc, &current, last_seen).await?;
+        last_seen = entry.profile.seen;
         let mut states = freenet.watch(params.clone(), Directory::encode_delta(std::slice::from_ref(&entry)));
         freenet.update(params.clone(), Directory::encode_delta(std::slice::from_ref(&entry)));
         let mut directory = Directory::default();
@@ -351,7 +355,8 @@ pub async fn run_directory(freenet: Freenet, rtc: Rtc, mut me: watch::Receiver<M
             if resign {
                 tracing::debug!(me = %rtc.peer_id(), "re-signing our directory entry");
                 let current = me.borrow_and_update().clone();
-                let entry = signed_entry(&rtc, &current).await?;
+                let entry = signed_entry(&rtc, &current, last_seen).await?;
+                last_seen = entry.profile.seen;
                 hint.borrow_and_update();
                 freenet.update(params.clone(), Directory::encode_delta(std::slice::from_ref(&entry)));
                 directory.merge([entry]);
