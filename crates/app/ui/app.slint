@@ -1,4 +1,4 @@
-import { Button, LineEdit, StandardTableView, TabWidget, CheckBox, SpinBox, HorizontalBox, VerticalBox, GroupBox, ListView } from "std-widgets.slint";
+import { Button, ComboBox, Palette, LineEdit, StandardTableView, TabWidget, CheckBox, SpinBox, HorizontalBox, VerticalBox, GroupBox, ListView } from "std-widgets.slint";
 
 export component AppWindow inherits Window {
     title: "freeseek";
@@ -55,6 +55,9 @@ export component AppWindow inherits Window {
     in-out property <string> download-dir;
     in-out property <int> slots: 3;
     in-out property <string> freenet-url;
+    // 0: follow the system, 1: light, 2: dark.
+    in-out property <int> theme;
+    changed theme => { Palette.color-scheme = [ColorScheme.unknown, ColorScheme.light, ColorScheme.dark][root.theme]; }
     callback settings-save();
 
     in-out property <int> tab: 0;
@@ -201,6 +204,7 @@ export component AppWindow inherits Window {
                     HorizontalBox { Text { text: "Download folder"; min-width: 140px; vertical-alignment: center; } LineEdit { text <=> root.download-dir; } }
                     HorizontalBox { Text { text: "Upload slots"; min-width: 140px; vertical-alignment: center; } SpinBox { minimum: 1; maximum: 20; value <=> root.slots; } }
                     HorizontalBox { Text { text: "Freenet node"; min-width: 140px; vertical-alignment: center; } LineEdit { text <=> root.freenet-url; } }
+                    HorizontalBox { Text { text: "Theme"; min-width: 140px; vertical-alignment: center; } theme-box := ComboBox { model: ["System", "Light", "Dark"]; current-index <=> root.theme; } }
                     HorizontalBox { Button { text: "Save"; clicked => { root.settings-save(); } } }
                 }
             }

@@ -14,7 +14,7 @@ macOS, Windows and Android. Freenet finds people; libp2p-rtc moves the data.
 | Search | signed query flooded on a libp2p-rtc app topic, results on a channel back | `crates/core/src/peer.rs` |
 | Browse, transfers | libp2p-rtc message channels | `crates/core/src/peer.rs`, `transfer.rs` |
 | The node | rtc-node from libp2p-rtc's nightly release, driven over its v3 WebSocket API | `crates/core/src/rtc/` |
-| UI | Slint; tokio runtime beside the UI thread | `crates/app/` |
+| UI | Slint; tokio runtime beside the UI thread. Theme: Slint's `Palette.color-scheme`, following the system (live) unless Settings forces light or dark (`theme` in settings.json) | `crates/app/` |
 
 ```
 crates/types     shared types: signed items, contract params, wire messages (wasm-safe)
@@ -136,7 +136,7 @@ With the `freenet` binary (CI's `freenet` job installs Freenet's release):
   More, Up), Search, downloading a file and a whole folder (bytes checked on disk), Transfers
   (done, Clear finished), Shares (public and buddies-only, typed in), an upload to the peer,
   making it a buddy (it then sees the buddies-only share; saved to settings.json), Rooms both ways,
-  and a nick change reaching the peer's directory.
+  a nick change reaching the peer's directory, and the Dark theme chosen in the combobox and saved.
 
   Debug builds compile the UI with Slint's debug info (`build.rs`), which the element search
   needs. Each table's selected row is a window property (`search-row` and so on), so the test

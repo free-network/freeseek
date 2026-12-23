@@ -528,6 +528,7 @@ fn wire(app: &Arc<App>, ui: &AppWindow) {
         config.download_dir = ui.get_download_dir().to_string().into();
         config.slots = ui.get_slots().max(1) as usize;
         config.freenet_url = ui.get_freenet_url().to_string();
+        config.theme = [services::Theme::System, services::Theme::Light, services::Theme::Dark][ui.get_theme().clamp(0, 2) as usize];
         *a.svc.settings.nick.write().expect("lock") = config.nick.clone();
         let nick = config.nick.clone();
         a.svc.me.send_modify(|me| me.nick = nick);
@@ -607,6 +608,7 @@ pub fn start(node: NodeSource, data: Option<std::path::PathBuf>) -> anyhow::Resu
     ui.set_download_dir(config.download_dir.display().to_string().into());
     ui.set_slots(config.slots as i32);
     ui.set_freenet_url(config.freenet_url.clone().into());
+    ui.set_theme(config.theme as i32);
 
     let app = Arc::new(App { svc: svc.clone(), rt: rt.handle().clone(), ui: ui.as_weak(), view: Mutex::default(), browser: tokio::sync::Mutex::new(None) });
     wire(&app, &ui);

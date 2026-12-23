@@ -172,6 +172,18 @@ fn click(ui: &Weak<AppWindow>, label: &'static str) {
     });
 }
 
+/// Opens the combobox `id` and clicks the entry `label`.
+fn choose(ui: &Weak<AppWindow>, id: &'static str, label: &'static str) {
+    on_ui(ui, move |ui| {
+        let element = |id: &str| ElementHandle::find_by_element_id(ui, &format!("AppWindow::{id}")).next().unwrap_or_else(|| panic!("no {id}"));
+        element(id).invoke_accessible_expand_action();
+    });
+    on_ui(ui, move |ui| {
+        let entry = ui.root_element().query_descendants().match_accessible_label(label).find_first().unwrap_or_else(|| panic!("no entry {label:?}"));
+        slint::spawn_local(async move { entry.single_click(slint::platform::PointerEventButton::Left).await }).unwrap();
+    });
+}
+
 fn open_tab(ui: &Weak<AppWindow>, label: &'static str) {
     on_ui(ui, move |ui| element(ui, AccessibleRole::Tab, label).invoke_accessible_default_action());
 }
@@ -393,11 +405,14 @@ fn script(ui: &Weak<AppWindow>, rt: &tokio::runtime::Handle, bob: &Bob, download
     // A new nick reaches the directory.
     open_tab(ui, "Settings");
     type_into(ui, "nick-edit", "alicia".into());
+    choose(ui, "theme-box", "Dark");
+    wait(ui, "the dark theme", |ui| (ui.get_theme() == 2).then_some(()));
     click(ui, "Save");
     wait(ui, "the settings saved", |ui| ui.get_status().contains("Saved").then_some(()));
     let mut users = bob.users.clone();
     rt.block_on(async { tokio::time::timeout(SLOW, users.wait_for(|u| u.iter().any(|e| e.profile.nick == "alicia"))).await.expect("bob never saw the new nick").unwrap().len() });
     assert!(std::fs::read_to_string(alice_dir.join("settings.json")).unwrap().contains("\"alicia\""));
+    assert!(std::fs::read_to_string(alice_dir.join("settings.json")).unwrap().contains("\"theme\": \"dark\""));
 }
 
 fn bob_downloads(alice_dir: &Path) -> PathBuf {

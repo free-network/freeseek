@@ -28,6 +28,17 @@ pub struct Config {
     pub buddies: Vec<String>,
     /// Lag and crash reports to the libp2p-rtc project.
     pub reports: bool,
+    pub theme: Theme,
+}
+
+/// In the order of the Settings tab's theme choices.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    System,
+    Light,
+    Dark,
 }
 
 impl Default for Config {
@@ -42,6 +53,7 @@ impl Default for Config {
             freenet_url: freenet::DEFAULT_URL.into(),
             buddies: Vec::new(),
             reports: false,
+            theme: Theme::System,
         }
     }
 }
