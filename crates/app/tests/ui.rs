@@ -314,7 +314,7 @@ fn script(ui: &Weak<AppWindow>, rt: &tokio::runtime::Handle, bob: &Bob, download
     open_tab(ui, "Transfers");
     wait(ui, "the download to finish", |ui| {
         let r = rows(ui.get_transfer_rows());
-        r.iter().any(|row| row[0] == "↓" && row[2] == "05 Song 205.flac" && row[5] == "done").then_some(())
+        r.iter().any(|row| row[0] == "↓" && row[2] == "05 Song 205.flac" && row[6] == "done").then_some(())
     });
     let expected = std::fs::read(music.join("Artist/Album 2/05 Song 205.flac")).unwrap();
     assert_eq!(std::fs::read(downloads.join("05 Song 205.flac")).unwrap(), expected);
@@ -324,7 +324,7 @@ fn script(ui: &Weak<AppWindow>, rt: &tokio::runtime::Handle, bob: &Bob, download
     open_tab(ui, "Transfers");
     wait(ui, "the folder to finish", |ui| {
         let r = rows(ui.get_transfer_rows());
-        (r.iter().filter(|row| row[0] == "↓" && row[5] == "done").count() == 13).then_some(())
+        (r.iter().filter(|row| row[0] == "↓" && row[6] == "done").count() == 13).then_some(())
     });
     assert_eq!(files_under(&downloads.join("Album 2")), files_under(&music.join("Artist/Album 2")));
     click(ui, "Clear finished");
@@ -362,7 +362,7 @@ fn script(ui: &Weak<AppWindow>, rt: &tokio::runtime::Handle, bob: &Bob, download
     assert_eq!(names, ["Mine"], "Secret is for buddies");
     open_tab(ui, "Transfers");
     wait(ui, "an upload to bob", |ui| {
-        rows(ui.get_transfer_rows()).iter().any(|row| row[0] == "↑" && row[1] == "bob" && row[2] == "recipe.txt" && row[5] == "done").then_some(())
+        rows(ui.get_transfer_rows()).iter().any(|row| row[0] == "↑" && row[1] == "bob" && row[2] == "recipe.txt" && row[6] == "done").then_some(())
     });
     rt.block_on(async {
         let mut changes = bob.peer.transfers.watch();

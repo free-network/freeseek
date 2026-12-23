@@ -29,6 +29,26 @@ fn size(bytes: u64) -> String {
     if unit == 0 { format!("{bytes} B") } else { format!("{value:.1} {}", UNITS[unit]) }
 }
 
+/// Time left at the current speed, empty when there is none to go by.
+fn eta(left: u64, speed: u64) -> String {
+    if speed == 0 {
+        return String::new();
+    }
+    match left.div_ceil(speed) {
+        s if s < 3600 => format!("{}:{:02}", s / 60, s % 60),
+        s if s < 100 * 3600 => format!("{} h {:02} min", s / 3600, s / 60 % 60),
+        _ => "∞".into(),
+    }
+}
+
+#[test]
+fn eta_rounds_up_and_needs_a_speed() {
+    assert_eq!(eta(1000, 0), "");
+    assert_eq!(eta(1001, 10), "1:41");
+    assert_eq!(eta(7200 * 10, 10), "2 h 00 min");
+    assert_eq!(eta(u64::MAX, 1), "∞");
+}
+
 fn ago(secs: u64) -> String {
     let now = freeseek_core::freenet::now();
     match now.saturating_sub(secs) {
@@ -175,7 +195,8 @@ impl App {
                     State::Cancelled => "cancelled".into(),
                 };
                 let arrow = if t.direction == Direction::Download { "↓" } else { "↑" };
-                vec![arrow.into(), self.nick_of(&t.peer), t.name.clone(), format!("{percent}% of {}", size(t.size)), format!("{}/s", size(t.speed)), state]
+                let eta = if t.state == State::Active { eta(t.size.saturating_sub(t.done), t.speed) } else { String::new() };
+                vec![arrow.into(), self.nick_of(&t.peer), t.name.clone(), format!("{percent}% of {}", size(t.size)), format!("{}/s", size(t.speed)), eta, state]
             })
             .collect();
         self.view.lock().expect("lock").transfers = list.iter().map(|t| t.id).collect();

@@ -119,7 +119,7 @@ export component AppWindow inherits Window {
                 VerticalBox {
                     transfer-table := StandardTableView {
                         current-row <=> root.transfer-row;
-                        columns: [{ title: "" }, { title: "User" }, { title: "File" }, { title: "Progress" }, { title: "Speed" }, { title: "State" }];
+                        columns: [{ title: "" }, { title: "User" }, { title: "File" }, { title: "Progress" }, { title: "Speed" }, { title: "Left" }, { title: "State" }];
                         rows: root.transfer-rows;
                     }
                     HorizontalBox {
