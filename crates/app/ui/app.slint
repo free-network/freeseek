@@ -1,49 +1,376 @@
-import { Button, ComboBox, Palette, LineEdit, StandardTableView, TabWidget, CheckBox, SpinBox, HorizontalBox, VerticalBox, GroupBox, ListView } from "std-widgets.slint";
+import { LineEdit, CheckBox, SpinBox, ComboBox, Palette, ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Icon, Btn, IconBtn, Chip, Pill, Avatar, FileTile, Bar, Card, Heading, ColumnTitle, NavItem } from "widgets.slint";
+
+export struct SearchItem { nick: string, initials: string, hue: int, folder: string, name: string, size: string, slots: int, kind: string, buddy: bool }
+export struct SearchCounts { all: int, audio: int, video: int, other: int }
+export struct BrowseItem { name: string, size: string, dir: bool, kind: string }
+export struct TransferItem {
+    upload: bool, nick: string, name: string, kind: string, progress: float, amount: string,
+    speed: string, left: string, state: string, tone: string, note: string, can-cancel: bool, can-retry: bool,
+}
+export struct TransferCounts { all: int, down: int, up: int }
+export struct UserItem { nick: string, initials: string, hue: int, files: int, size: string, seen: string, buddy: bool }
+export struct ShareItem { name: string, path: string, public: bool }
+export struct RoomLine { time: string, nick: string, initials: string, hue: int, text: string, mine: bool }
+
+component Line inherits Rectangle {
+    height: 1px;
+    background: Theme.line;
+}
+
+component Muted inherits Text {
+    font-size: 12px;
+    color: Theme.muted;
+    overflow: elide;
+}
+
+component SearchLine inherits Rectangle {
+    in property <SearchItem> item;
+    in property <bool> compact;
+    callback download();
+    callback download-folder();
+    callback browse();
+    height: 64px;
+    background: touch.has-hover ? Theme.hover : transparent;
+    touch := TouchArea { double-clicked => { root.download(); } }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 14px;
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: 12px;
+            FileTile { kind: root.item.kind; }
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                Text { text: root.item.name; font-weight: 600; font-size: 14px; color: Theme.text; overflow: elide; }
+                Muted { text: root.item.folder; }
+            }
+        }
+        user := Rectangle {
+            width: root.compact ? 30px : 160px;
+            accessible-role: button;
+            accessible-label: "Browse " + root.item.nick;
+            accessible-enabled: true;
+            accessible-action-default => { root.browse(); }
+            TouchArea { mouse-cursor: pointer; clicked => { root.browse(); } }
+            HorizontalLayout {
+                spacing: 10px;
+                Avatar { initials: root.item.initials; hue: root.item.hue; }
+                if !root.compact: Text { text: root.item.nick; vertical-alignment: center; color: Theme.text; overflow: elide; }
+                if !root.compact && root.item.buddy: Icon { source: @image-url("icons/star-filled.svg"); size: 14px; color: Theme.strong; }
+                Rectangle { horizontal-stretch: 1; }
+            }
+        }
+        if !root.compact: Text { width: 80px; text: root.item.size; vertical-alignment: center; color: Theme.text2; font-size: 13px; }
+        HorizontalLayout {
+            width: 90px;
+            alignment: start;
+            Pill {
+                text: root.item.slots > 0 ? root.item.slots + " free" : "queue";
+                tone: root.item.slots > 0 ? "good" : "wait";
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            IconBtn { icon: @image-url("icons/download.svg"); label: "Download " + root.item.name; primary: true; clicked => { root.download(); } }
+            IconBtn { icon: @image-url("icons/folder.svg"); label: "Download folder " + root.item.folder; clicked => { root.download-folder(); } }
+        }
+    }
+    Line { y: parent.height - 1px; }
+}
+
+component BrowseLine inherits Rectangle {
+    in property <BrowseItem> item;
+    callback open();
+    callback download();
+    height: 56px;
+    background: touch.has-hover ? Theme.hover : transparent;
+    touch := TouchArea { double-clicked => { if root.item.dir { root.open(); } else { root.download(); } } }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 12px;
+        FileTile { kind: root.item.kind; size: 36px; }
+        Text { text: root.item.name; horizontal-stretch: 1; vertical-alignment: center; font-weight: 600; font-size: 14px; color: Theme.text; overflow: elide; }
+        Text { width: 90px; text: root.item.size; vertical-alignment: center; color: Theme.text2; font-size: 13px; }
+        HorizontalLayout {
+            width: 78px;
+            spacing: 6px;
+            alignment: end;
+            IconBtn { icon: @image-url("icons/download.svg"); label: "Download " + root.item.name; clicked => { root.download(); } }
+            if root.item.dir: IconBtn { icon: @image-url("icons/chevron.svg"); label: "Open " + root.item.name; primary: true; clicked => { root.open(); } }
+        }
+    }
+    Line { y: parent.height - 1px; }
+}
+
+component TransferLine inherits Rectangle {
+    in property <TransferItem> item;
+    in property <bool> compact;
+    callback cancel();
+    callback retry();
+    height: 64px;
+    background: touch.has-hover ? Theme.hover : transparent;
+    touch := TouchArea { }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 14px;
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: 12px;
+            if !root.compact: Icon {
+                source: root.item.upload ? @image-url("icons/arrow-up.svg") : @image-url("icons/arrow-down.svg");
+                size: 14px;
+                color: root.item.upload ? Theme.accent : Theme.accent2;
+            }
+            FileTile { kind: root.item.kind; }
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                Text { text: root.item.name; font-weight: 600; font-size: 14px; color: Theme.text; overflow: elide; }
+                Muted { text: root.item.note != "" ? root.item.note : (root.item.upload ? "to " : "from ") + root.item.nick; }
+            }
+        }
+        VerticalLayout {
+            width: root.compact ? 90px : 170px;
+            alignment: center;
+            spacing: 6px;
+            Bar {
+                progress: root.item.progress;
+                fill: root.item.tone == "failed" ? Theme.strong : root.item.upload ? Theme.accent : Theme.accent2;
+            }
+            Muted { text: root.compact && root.item.left != "" ? root.item.amount + " · " + root.item.left : root.item.amount; }
+        }
+        if !root.compact: Text { width: 90px; text: root.item.speed; vertical-alignment: center; color: Theme.text2; font-size: 13px; }
+        if !root.compact: HorizontalLayout {
+            width: 70px;
+            spacing: 6px;
+            if root.item.left != "": Icon { source: @image-url("icons/clock.svg"); size: 14px; color: Theme.muted; }
+            Text { text: root.item.left == "" ? "—" : root.item.left; vertical-alignment: center; font-weight: 600; font-size: 13px; color: root.item.left == "" ? Theme.muted : Theme.text; }
+        }
+        HorizontalLayout {
+            width: root.compact ? 96px : 120px;
+            alignment: start;
+            Pill {
+                limit: root.compact ? 96px : 120px;
+                text: root.item.state;
+                tone: root.item.tone == "active" ? "good" : root.item.tone == "failed" ? "strong" : root.item.tone == "wait" ? "wait" : "plain";
+            }
+        }
+        HorizontalLayout {
+            width: 78px;
+            spacing: 6px;
+            alignment: end;
+            if root.item.can-retry: IconBtn { icon: @image-url("icons/retry.svg"); label: "Retry " + root.item.name; primary: true; clicked => { root.retry(); } }
+            if root.item.can-cancel: IconBtn { icon: @image-url("icons/x.svg"); label: "Cancel " + root.item.name; clicked => { root.cancel(); } }
+        }
+    }
+    Line { y: parent.height - 1px; }
+}
+
+component UserLine inherits Rectangle {
+    in property <UserItem> item;
+    in property <bool> compact;
+    callback browse();
+    callback buddy();
+    height: 60px;
+    background: touch.has-hover ? Theme.hover : transparent;
+    touch := TouchArea { double-clicked => { root.browse(); } }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 14px;
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: 12px;
+            Avatar { initials: root.item.initials; hue: root.item.hue; size: 36px; }
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                Text { text: root.item.nick; font-weight: 600; font-size: 14px; color: Theme.text; overflow: elide; }
+                Muted { text: "seen " + root.item.seen; }
+            }
+        }
+        Text { width: 90px; text: root.item.files + " files"; vertical-alignment: center; color: Theme.text2; font-size: 13px; }
+        if !root.compact: Text { width: 90px; text: root.item.size; vertical-alignment: center; color: Theme.text2; font-size: 13px; }
+        HorizontalLayout {
+            spacing: 6px;
+            IconBtn {
+                icon: root.item.buddy ? @image-url("icons/star-filled.svg") : @image-url("icons/star.svg");
+                label: (root.item.buddy ? "Unbuddy " : "Buddy ") + root.item.nick;
+                clicked => { root.buddy(); }
+            }
+            IconBtn { icon: @image-url("icons/chevron.svg"); label: "Browse " + root.item.nick; primary: true; clicked => { root.browse(); } }
+        }
+    }
+    Line { y: parent.height - 1px; }
+}
+
+component ShareLine inherits Rectangle {
+    in property <ShareItem> item;
+    callback toggle();
+    callback remove();
+    height: 64px;
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 14px;
+        FileTile { kind: "folder"; }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text { text: root.item.name; font-weight: 600; font-size: 14px; color: Theme.text; overflow: elide; }
+            Muted { text: root.item.path; }
+        }
+        HorizontalLayout {
+            width: 110px;
+            alignment: start;
+            Pill { text: root.item.public ? "everyone" : "buddies"; tone: root.item.public ? "good" : "plain"; }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            IconBtn {
+                icon: root.item.public ? @image-url("icons/lock.svg") : @image-url("icons/globe.svg");
+                label: root.item.public ? "Only buddies see " + root.item.name : "Everyone sees " + root.item.name;
+                clicked => { root.toggle(); }
+            }
+            IconBtn { icon: @image-url("icons/trash.svg"); label: "Remove " + root.item.name; clicked => { root.remove(); } }
+        }
+    }
+    Line { y: parent.height - 1px; }
+}
+
+component Bubble inherits HorizontalLayout {
+    in property <RoomLine> line;
+    alignment: root.line.mine ? end : start;
+    spacing: 10px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+    if !root.line.mine: Avatar { initials: root.line.initials; hue: root.line.hue; }
+    VerticalLayout {
+        spacing: 4px;
+        max-width: 560px;
+        Muted { text: (root.line.mine ? "you" : root.line.nick) + " · " + root.line.time; horizontal-alignment: root.line.mine ? right : left; }
+        Rectangle {
+            background: root.line.mine ? Theme.accent : Theme.raised;
+            border-radius: 14px;
+            border-width: root.line.mine ? 0 : 1px;
+            border-color: Theme.border;
+            HorizontalLayout {
+                padding: 10px;
+                padding-left: 14px;
+                padding-right: 14px;
+                Text { text: root.line.text; wrap: word-wrap; font-size: 14px; color: root.line.mine ? Theme.on-accent : Theme.text; }
+            }
+        }
+    }
+}
+
+component Tile inherits Card {
+    in property <image> icon;
+    in property <string> label;
+    in property <string> value;
+    in property <string> sub;
+    in property <color> tint: Theme.accent2;
+    height: 88px;
+    HorizontalLayout {
+        padding: 18px;
+        spacing: 16px;
+        Rectangle {
+            width: 48px;
+            height: 48px;
+            border-radius: 14px;
+            background: Theme.accent-soft;
+            Icon { source: root.icon; size: 24px; color: root.tint; }
+        }
+        VerticalLayout {
+            alignment: center;
+            ColumnTitle { text: root.label; }
+            Text { text: root.value; font-family: Theme.heading-font; font-weight: 700; font-size: 24px; color: Theme.text; }
+            Muted { text: root.sub; color: root.tint; }
+        }
+    }
+}
+
+component Field inherits HorizontalLayout {
+    in property <string> label;
+    spacing: 16px;
+    Text { text: root.label; width: 150px; vertical-alignment: center; color: Theme.text2; font-size: 14px; }
+    @children
+}
 
 export component AppWindow inherits Window {
     title: "freeseek";
-    preferred-width: 1100px;
-    preferred-height: 720px;
+    preferred-width: 1180px;
+    preferred-height: 760px;
+    background: Theme.bg;
 
     in property <string> status: "Starting…";
 
     // Search
-    in property <[[StandardListViewItem]]> search-rows;
+    in property <[SearchItem]> search-rows;
+    in property <SearchCounts> search-counts;
     in property <string> search-info;
+    in-out property <string> search-kind: "all";
+    in-out property <bool> search-free;
     callback search(string);
+    callback search-filter(string, bool);
     callback search-download(int);
     callback search-download-folder(int);
     callback search-browse(int);
 
     // Browse
     in property <string> browse-user;
+    in property <string> browse-nick;
+    in property <string> browse-initials;
+    in property <int> browse-hue;
+    in property <string> browse-stats;
+    in property <bool> browse-buddy;
     in property <string> browse-path;
-    in property <[[StandardListViewItem]]> browse-rows;
+    in property <[string]> browse-crumbs;
+    in property <[BrowseItem]> browse-rows;
     in property <bool> browse-has-more;
     callback browse-open(int);
     callback browse-up();
+    callback browse-crumb(int);
     callback browse-more();
     callback browse-download(int);
+    callback browse-download-here();
 
     // Transfers
-    in property <[[StandardListViewItem]]> transfer-rows;
+    in property <[TransferItem]> transfer-rows;
+    in property <TransferCounts> transfer-counts;
+    in-out property <int> transfer-filter;
+    in property <int> transfers-active;
+    in property <string> down-speed;
+    in property <string> up-speed;
+    in property <string> uploads-info;
+    in property <string> transfers-left;
+    in property <string> transfers-amount;
+    in property <float> transfers-progress;
+    callback transfers-show(int);
     callback transfer-cancel(int);
     callback transfer-retry(int);
     callback transfers-clear();
 
     // Users
-    in property <[[StandardListViewItem]]> user-rows;
+    in property <[UserItem]> user-rows;
     callback user-browse(int);
     callback user-buddy(int);
 
     // Rooms
     in property <string> room;
-    in property <[string]> room-lines;
+    in property <[RoomLine]> room-lines;
     callback room-join(string);
     callback room-say(string);
 
     // Shares
-    in property <[[StandardListViewItem]]> share-rows;
+    in property <[ShareItem]> share-rows;
     in property <string> share-status;
     callback share-add(string, string, bool);
     callback share-remove(int);
@@ -60,155 +387,501 @@ export component AppWindow inherits Window {
     changed theme => { Palette.color-scheme = [ColorScheme.unknown, ColorScheme.light, ColorScheme.dark][root.theme]; }
     callback settings-save();
 
+    // 0 Search, 1 Browse, 2 Transfers, 3 Users, 4 Rooms, 5 Shares, 6 Settings
     in-out property <int> tab: 0;
-    // Each table's selected row (-1: none).
-    in-out property <int> search-row: -1;
-    in-out property <int> browse-row: -1;
-    in-out property <int> transfer-row: -1;
-    in-out property <int> user-row: -1;
-    in-out property <int> share-row: -1;
+    property <bool> compact: root.width < 820px;
 
-    VerticalBox {
-        TabWidget {
-            current-index <=> root.tab;
-            Tab {
-                title: "Search";
-                VerticalBox {
-                    HorizontalBox {
-                        query := LineEdit {
-                            placeholder-text: "words to find; -word to leave out";
-                            accepted(text) => { root.search(text); }
+    // Placed, not sized by the window, so `compact` can follow the window's width.
+    HorizontalLayout {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        // Sidebar
+        Rectangle {
+            width: root.compact ? 68px : 236px;
+            background: Theme.side;
+            Rectangle { x: parent.width - 1px; width: 1px; background: Theme.border; }
+            VerticalLayout {
+                padding: root.compact ? 12px : 16px;
+                padding-top: 22px;
+                spacing: 6px;
+                HorizontalLayout {
+                    padding-left: root.compact ? 4px : 10px;
+                    padding-bottom: 18px;
+                    spacing: 10px;
+                    Rectangle {
+                        width: 36px;
+                        height: 36px;
+                        border-radius: 11px;
+                        background: Theme.accent;
+                        Icon { source: @image-url("icons/logo.svg"); size: 20px; color: Theme.on-accent; }
+                    }
+                    if !root.compact: Text { text: "freeseek"; vertical-alignment: center; font-family: Theme.heading-font; font-size: 21px; color: Theme.text; }
+                }
+                for page[i] in [
+                    { icon: @image-url("icons/search.svg"), text: "Search" },
+                    { icon: @image-url("icons/folder.svg"), text: "Browse" },
+                    { icon: @image-url("icons/transfers.svg"), text: "Transfers" },
+                    { icon: @image-url("icons/users.svg"), text: "Users" },
+                    { icon: @image-url("icons/chat.svg"), text: "Rooms" },
+                    { icon: @image-url("icons/shares.svg"), text: "Shares" },
+                    { icon: @image-url("icons/settings.svg"), text: "Settings" },
+                ]: NavItem {
+                    icon: page.icon;
+                    text: page.text;
+                    compact: root.compact;
+                    active: root.tab == i;
+                    badge: i == 2 && root.transfers-active > 0 ? "" + root.transfers-active : "";
+                    note: i == 3 && !root.compact ? root.user-rows.length + " online" : "";
+                    dot: i == 4 && root.room != "";
+                    clicked => { root.tab = i; }
+                }
+                Rectangle { vertical-stretch: 1; }
+                if root.transfers-active > 0 && !root.compact: Card {
+                    background: Theme.raised;
+                    vertical-stretch: 0;
+                    border-radius: 16px;
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 10px;
+                        HorizontalLayout {
+                            Muted { text: "Downloading " + root.transfers-active; horizontal-stretch: 1; }
+                            Text { text: root.down-speed; font-size: 12px; font-weight: 600; color: Theme.accent2; }
                         }
-                        Button { text: "Search"; clicked => { root.search(query.text); } }
-                    }
-                    Text { text: root.search-info; }
-                    search-table := StandardTableView {
-                        current-row <=> root.search-row;
-                        columns: [{ title: "User" }, { title: "Folder" }, { title: "File" }, { title: "Size" }, { title: "Free slots" }];
-                        rows: root.search-rows;
-                    }
-                    HorizontalBox {
-                        Button { text: "Download file"; enabled: search-table.current-row >= 0; clicked => { root.search-download(search-table.current-row); } }
-                        Button { text: "Download folder"; enabled: search-table.current-row >= 0; clicked => { root.search-download-folder(search-table.current-row); } }
-                        Button { text: "Browse user"; enabled: search-table.current-row >= 0; clicked => { root.search-browse(search-table.current-row); } }
-                    }
-                }
-            }
-            Tab {
-                title: "Browse";
-                VerticalBox {
-                    Text { text: root.browse-user == "" ? "Browse a user from Search or Users." : root.browse-user; font-weight: 700; }
-                    HorizontalBox {
-                        Button { text: "Up"; clicked => { root.browse-up(); } }
-                        Text { text: root.browse-path == "" ? "/" : root.browse-path; vertical-alignment: center; }
-                    }
-                    browse-table := StandardTableView {
-                        current-row <=> root.browse-row;
-                        columns: [{ title: "Name" }, { title: "Size" }];
-                        rows: root.browse-rows;
-                    }
-                    HorizontalBox {
-                        Button { text: "Open"; enabled: browse-table.current-row >= 0; clicked => { root.browse-open(browse-table.current-row); } }
-                        Button { text: "Download"; enabled: browse-table.current-row >= 0; clicked => { root.browse-download(browse-table.current-row); } }
-                        Button { text: "More"; enabled: root.browse-has-more; clicked => { root.browse-more(); } }
-                    }
-                }
-            }
-            Tab {
-                title: "Transfers";
-                VerticalBox {
-                    transfer-table := StandardTableView {
-                        current-row <=> root.transfer-row;
-                        columns: [{ title: "" }, { title: "User" }, { title: "File" }, { title: "Progress" }, { title: "Speed" }, { title: "Left" }, { title: "State" }];
-                        rows: root.transfer-rows;
-                    }
-                    HorizontalBox {
-                        Button { text: "Cancel"; enabled: transfer-table.current-row >= 0; clicked => { root.transfer-cancel(transfer-table.current-row); } }
-                        Button { text: "Retry"; enabled: transfer-table.current-row >= 0; clicked => { root.transfer-retry(transfer-table.current-row); } }
-                        Button { text: "Clear finished"; clicked => { root.transfers-clear(); } }
-                    }
-                }
-            }
-            Tab {
-                title: "Users";
-                VerticalBox {
-                    user-table := StandardTableView {
-                        current-row <=> root.user-row;
-                        columns: [{ title: "Nick" }, { title: "Files" }, { title: "Shared" }, { title: "Seen" }, { title: "Buddy" }];
-                        rows: root.user-rows;
-                    }
-                    HorizontalBox {
-                        Button { text: "Browse"; enabled: user-table.current-row >= 0; clicked => { root.user-browse(user-table.current-row); } }
-                        Button { text: "Buddy / not buddy"; enabled: user-table.current-row >= 0; clicked => { root.user-buddy(user-table.current-row); } }
-                    }
-                }
-            }
-            Tab {
-                title: "Rooms";
-                VerticalBox {
-                    HorizontalBox {
-                        room-name := LineEdit { placeholder-text: "room"; text: "lobby"; }
-                        Button { text: "Join"; clicked => { root.room-join(room-name.text); } }
-                        Text { text: root.room == "" ? "" : "in " + root.room; vertical-alignment: center; }
-                    }
-                    ListView {
-                        for line in root.room-lines: Text { text: line; wrap: word-wrap; }
-                    }
-                    HorizontalBox {
-                        say := LineEdit {
-                            placeholder-text: "say something";
-                            enabled: root.room != "";
-                            accepted(text) => { root.room-say(text); say.text = ""; }
+                        Bar { progress: root.transfers-progress; height: 6px; }
+                        HorizontalLayout {
+                            Muted { text: root.transfers-amount; horizontal-stretch: 1; }
+                            Muted { text: root.transfers-left == "" ? "" : root.transfers-left + " left"; }
                         }
-                        Button { text: "Send"; enabled: root.room != ""; clicked => { root.room-say(say.text); say.text = ""; } }
                     }
                 }
             }
-            Tab {
-                title: "Shares";
-                VerticalBox {
-                    Text { text: root.share-status; }
-                    share-table := StandardTableView {
-                        current-row <=> root.share-row;
-                        columns: [{ title: "Name" }, { title: "Folder" }, { title: "Who sees it" }];
-                        rows: root.share-rows;
+        }
+
+        // Pages
+        VerticalLayout {
+            horizontal-stretch: 1;
+            Rectangle {
+                vertical-stretch: 1;
+
+                // Search
+                Rectangle {
+                    visible: root.tab == 0;
+                    VerticalLayout {
+                        padding: root.compact ? 16px : 32px;
+                        padding-left: root.compact ? 16px : 40px;
+                        padding-right: root.compact ? 16px : 40px;
+                        spacing: 18px;
+                        HorizontalLayout {
+                            spacing: 14px;
+                            Heading { text: "Find anything"; }
+                            if !root.compact: Text { text: root.search-info; horizontal-stretch: 1; vertical-alignment: center; color: Theme.muted; font-size: 14px; overflow: elide; }
+                        }
+                        HorizontalLayout {
+                            spacing: 12px;
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 52px;
+                                border-radius: 16px;
+                                background: Theme.panel;
+                                border-width: 2px;
+                                border-color: query.has-focus ? Theme.accent : Theme.outline;
+                                HorizontalLayout {
+                                    padding-left: 16px;
+                                    padding-right: 8px;
+                                    spacing: 10px;
+                                    alignment: stretch;
+                                    Icon { source: @image-url("icons/search.svg"); size: 20px; color: Theme.accent; }
+                                    Rectangle {
+                                        horizontal-stretch: 1;
+                                        query := TextInput {
+                                            font-size: 16px;
+                                            color: Theme.text;
+                                            selection-background-color: Theme.accent-soft;
+                                            vertical-alignment: center;
+                                            single-line: true;
+                                            accessible-label: "Search";
+                                            accepted => { root.search(self.text); }
+                                        }
+                                        if query.text == "": Text {
+                                            x: 0;
+                                            text: "words to find; -word to leave out";
+                                            font-size: 16px;
+                                            color: Theme.muted;
+                                            vertical-alignment: center;
+                                            accessible-role: none;
+                                        }
+                                    }
+                                }
+                            }
+                            Btn { text: "Search"; icon-only: root.compact; icon: @image-url("icons/zap.svg"); primary: true; min-height: 52px; clicked => { root.search(query.text); } }
+                        }
+                        // Scrolls sideways when the window is too narrow for every chip.
+                        Flickable {
+                            height: 34px;
+                            content-width: max(self.width, chips.preferred-width);
+                            chips := HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Chip { text: "All " + root.search-counts.all; active: root.search-kind == "all"; clicked => { root.search-kind = "all"; root.search-filter(root.search-kind, root.search-free); } }
+                            Chip { text: "Audio " + root.search-counts.audio; has-icon: true; icon: @image-url("icons/audio.svg"); active: root.search-kind == "audio"; clicked => { root.search-kind = "audio"; root.search-filter(root.search-kind, root.search-free); } }
+                            Chip { text: "Video " + root.search-counts.video; has-icon: true; icon: @image-url("icons/video.svg"); active: root.search-kind == "video"; clicked => { root.search-kind = "video"; root.search-filter(root.search-kind, root.search-free); } }
+                            Chip { text: "Other " + root.search-counts.other; has-icon: true; icon: @image-url("icons/file.svg"); active: root.search-kind == "other"; clicked => { root.search-kind = "other"; root.search-filter(root.search-kind, root.search-free); } }
+                            Rectangle { width: 1px; background: Theme.border; }
+                            Chip { text: "Free slots only"; has-icon: true; icon: @image-url("icons/check.svg"); active: root.search-free; clicked => { root.search-free = !root.search-free; root.search-filter(root.search-kind, root.search-free); } }
+                            }
+                        }
+                        Card {
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                padding: 8px;
+                                padding-top: 14px;
+                                HorizontalLayout {
+                                    padding-left: 14px;
+                                    padding-right: 14px;
+                                    padding-bottom: 10px;
+                                    spacing: 14px;
+                                    ColumnTitle { text: "FILE"; horizontal-stretch: 1; }
+                                    ColumnTitle { text: root.compact ? "" : "FROM"; width: root.compact ? 30px : 160px; }
+                                    if !root.compact: ColumnTitle { text: "SIZE"; width: 80px; }
+                                    ColumnTitle { text: "SLOTS"; width: 90px; }
+                                    Rectangle { width: 78px; }
+                                }
+                                Line { }
+                                if root.search-rows.length == 0: Muted { text: "Results show up here as people answer."; horizontal-alignment: center; vertical-alignment: center; vertical-stretch: 1; font-size: 14px; }
+                                if root.search-rows.length > 0: ListView {
+                                    vertical-stretch: 1;
+                                    for item[i] in root.search-rows: SearchLine {
+                                        item: item;
+                                        compact: root.compact;
+                                        download => { root.search-download(i); }
+                                        download-folder => { root.search-download-folder(i); }
+                                        browse => { root.search-browse(i); }
+                                    }
+                                }
+                            }
+                        }
                     }
-                    HorizontalBox {
-                        Button { text: "Remove"; enabled: share-table.current-row >= 0; clicked => { root.share-remove(share-table.current-row); } }
-                        Button { text: "Public / buddies only"; enabled: share-table.current-row >= 0; clicked => { root.share-toggle(share-table.current-row); } }
-                        Button { text: "Rescan all"; clicked => { root.shares-rescan(); } }
+                }
+
+                // Browse
+                Rectangle {
+                    visible: root.tab == 1;
+                    VerticalLayout {
+                        padding: root.compact ? 16px : 28px;
+                        padding-left: root.compact ? 16px : 36px;
+                        padding-right: root.compact ? 16px : 36px;
+                        spacing: 16px;
+                        if root.browse-nick == "": VerticalLayout {
+                            spacing: 8px;
+                            Heading { text: "Browse"; }
+                            Muted { text: "Browse someone from Search or Users."; font-size: 14px; }
+                        }
+                        if root.browse-nick != "": Card {
+                            border-radius: 22px;
+                            HorizontalLayout {
+                                padding: 18px;
+                                spacing: 18px;
+                                Avatar { initials: root.browse-initials; hue: root.browse-hue; size: 56px; }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    spacing: 4px;
+                                    HorizontalLayout {
+                                        spacing: 10px;
+                                        alignment: start;
+                                        Heading { text: root.browse-nick; font-size: 26px; }
+                                        if root.browse-buddy: Pill { text: "★ Buddy"; tone: "good"; }
+                                    }
+                                    Text { text: root.browse-stats; color: Theme.text2; font-size: 13px; overflow: elide; }
+                                }
+                                if root.browse-path != "": Btn { text: "Download this folder"; icon-only: root.compact; icon: @image-url("icons/download.svg"); primary: true; clicked => { root.browse-download-here(); } }
+                            }
+                        }
+                        if root.browse-nick != "": HorizontalLayout {
+                            spacing: 6px;
+                            alignment: start;
+                            IconBtn { icon: @image-url("icons/up.svg"); label: "Up"; enabled: root.browse-path != ""; clicked => { root.browse-up(); } }
+                            for crumb[i] in root.browse-crumbs: HorizontalLayout {
+                                spacing: 6px;
+                                if i > 0: Icon { source: @image-url("icons/chevron.svg"); size: 14px; color: Theme.muted; }
+                                Rectangle {
+                                    width: crumb-text.preferred-width + 8px;
+                                    accessible-role: button;
+                                    accessible-label: crumb;
+                                    accessible-enabled: true;
+                                    accessible-action-default => { root.browse-crumb(i); }
+                                    TouchArea { mouse-cursor: pointer; clicked => { root.browse-crumb(i); } }
+                                    crumb-text := Text {
+                                        text: crumb;
+                                        font-size: 14px;
+                                        font-weight: i == root.browse-crumbs.length - 1 ? 600 : 400;
+                                        color: i == root.browse-crumbs.length - 1 ? Theme.text : Theme.accent2;
+                                    }
+                                }
+                            }
+                        }
+                        if root.browse-nick != "": Card {
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                padding: 8px;
+                                ListView {
+                                    vertical-stretch: 1;
+                                    for item[i] in root.browse-rows: BrowseLine {
+                                        item: item;
+                                        open => { root.browse-open(i); }
+                                        download => { root.browse-download(i); }
+                                    }
+                                }
+                                if root.browse-has-more: HorizontalLayout {
+                                    padding: 8px;
+                                    alignment: center;
+                                    Btn { text: "More"; icon: @image-url("icons/more.svg"); clicked => { root.browse-more(); } }
+                                }
+                            }
+                        }
                     }
-                    GroupBox {
-                        title: "Share a folder (and everything below it)";
-                        HorizontalBox {
-                            share-name := LineEdit { placeholder-text: "name peers see"; }
-                            share-path := LineEdit { placeholder-text: "folder path"; }
-                            share-public := CheckBox { text: "Public"; checked: true; }
-                            Button {
-                                text: "Share";
-                                clicked => {
-                                    root.share-add(share-name.text, share-path.text, share-public.checked);
-                                    share-name.text = "";
-                                    share-path.text = "";
+                }
+
+                // Transfers
+                Rectangle {
+                    visible: root.tab == 2;
+                    VerticalLayout {
+                        padding: root.compact ? 16px : 32px;
+                        padding-left: root.compact ? 16px : 40px;
+                        padding-right: root.compact ? 16px : 40px;
+                        spacing: 18px;
+                        HorizontalLayout {
+                            spacing: 14px;
+                            Heading { text: "Transfers"; }
+                            Rectangle {
+                                border-radius: 14px;
+                                background: Theme.panel;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                HorizontalLayout {
+                                    padding: 4px;
+                                    spacing: 2px;
+                                    Chip { text: "All " + root.transfer-counts.all; active: root.transfer-filter == 0; border-width: 0; clicked => { root.transfer-filter = 0; root.transfers-show(0); } }
+                                    Chip { text: "Downloads " + root.transfer-counts.down; active: root.transfer-filter == 1; border-width: 0; clicked => { root.transfer-filter = 1; root.transfers-show(1); } }
+                                    Chip { text: "Uploads " + root.transfer-counts.up; active: root.transfer-filter == 2; border-width: 0; clicked => { root.transfer-filter = 2; root.transfers-show(2); } }
+                                }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            Btn { text: "Clear finished"; icon-only: root.compact; icon: @image-url("icons/check.svg"); clicked => { root.transfers-clear(); } }
+                        }
+                        if !root.compact: HorizontalLayout {
+                            spacing: 14px;
+                            Tile { icon: @image-url("icons/download.svg"); label: "DOWN"; value: root.down-speed; sub: root.transfers-active + " active"; }
+                            Tile { icon: @image-url("icons/shares.svg"); label: "UP"; value: root.up-speed; sub: root.uploads-info; tint: Theme.accent; }
+                            Tile { icon: @image-url("icons/clock.svg"); label: "ALL DONE IN"; value: root.transfers-left == "" ? "—" : root.transfers-left; sub: root.transfers-amount; }
+                        }
+                        Card {
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                padding: 8px;
+                                padding-top: 14px;
+                                HorizontalLayout {
+                                    padding-left: 14px;
+                                    padding-right: 14px;
+                                    padding-bottom: 10px;
+                                    spacing: 14px;
+                                    ColumnTitle { text: "FILE"; horizontal-stretch: 1; }
+                                    ColumnTitle { text: "PROGRESS"; width: root.compact ? 90px : 170px; }
+                                    if !root.compact: ColumnTitle { text: "SPEED"; width: 90px; }
+                                    if !root.compact: ColumnTitle { text: "LEFT"; width: 70px; }
+                                    ColumnTitle { text: "STATE"; width: root.compact ? 96px : 120px; }
+                                    Rectangle { width: 78px; }
+                                }
+                                Line { }
+                                if root.transfer-rows.length == 0: Muted { text: "Nothing here yet: download something from Search or Browse."; horizontal-alignment: center; vertical-alignment: center; vertical-stretch: 1; font-size: 14px; }
+                                if root.transfer-rows.length > 0: ListView {
+                                    vertical-stretch: 1;
+                                    for item[i] in root.transfer-rows: TransferLine {
+                                        item: item;
+                                        compact: root.compact;
+                                        cancel => { root.transfer-cancel(i); }
+                                        retry => { root.transfer-retry(i); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Users
+                Rectangle {
+                    visible: root.tab == 3;
+                    VerticalLayout {
+                        padding: root.compact ? 16px : 32px;
+                        padding-left: root.compact ? 16px : 40px;
+                        padding-right: root.compact ? 16px : 40px;
+                        spacing: 18px;
+                        HorizontalLayout {
+                            spacing: 14px;
+                            Heading { text: "Users"; }
+                            Text { text: root.user-rows.length + " online this week"; vertical-alignment: center; color: Theme.muted; font-size: 14px; }
+                        }
+                        Card {
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                padding: 8px;
+                                if root.user-rows.length == 0: Muted { text: "Nobody yet: people show up as Freenet's directory arrives."; horizontal-alignment: center; vertical-alignment: center; vertical-stretch: 1; font-size: 14px; }
+                                if root.user-rows.length > 0: ListView {
+                                    vertical-stretch: 1;
+                                    for item[i] in root.user-rows: UserLine {
+                                        item: item;
+                                        compact: root.compact;
+                                        browse => { root.user-browse(i); }
+                                        buddy => { root.user-buddy(i); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Rooms
+                Rectangle {
+                    visible: root.tab == 4;
+                    VerticalLayout {
+                        padding: root.compact ? 16px : 32px;
+                        padding-left: root.compact ? 16px : 40px;
+                        padding-right: root.compact ? 16px : 40px;
+                        spacing: 18px;
+                        HorizontalLayout {
+                            spacing: 12px;
+                            Heading { text: root.room == "" ? "Rooms" : "#" + root.room; horizontal-stretch: 1; }
+                            room-name := LineEdit { width: root.compact ? 120px : 200px; placeholder-text: "room"; text: "lobby"; accepted(text) => { root.room-join(text); } }
+                            Btn { text: "Join"; icon-only: root.compact; icon: @image-url("icons/chat.svg"); clicked => { root.room-join(room-name.text); } }
+                        }
+                        Card {
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                padding: 16px;
+                                spacing: 12px;
+                                if root.room == "": Muted { text: "Join a room to talk. Rooms last a day."; horizontal-alignment: center; vertical-alignment: center; vertical-stretch: 1; font-size: 14px; }
+                                if root.room != "": ListView {
+                                    vertical-stretch: 1;
+                                    for line in root.room-lines: Bubble { line: line; }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    say := LineEdit {
+                                        horizontal-stretch: 1;
+                                        placeholder-text: root.room == "" ? "join a room first" : "say something in #" + root.room;
+                                        enabled: root.room != "";
+                                        accepted(text) => { root.room-say(text); say.text = ""; }
+                                    }
+                                    IconBtn {
+                                        icon: @image-url("icons/send.svg");
+                                        label: "Send";
+                                        primary: true;
+                                        width: 44px;
+                                        height: 44px;
+                                        enabled: root.room != "";
+                                        clicked => { root.room-say(say.text); say.text = ""; }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Shares
+                Rectangle {
+                    visible: root.tab == 5;
+                    VerticalLayout {
+                        padding: root.compact ? 16px : 32px;
+                        padding-left: root.compact ? 16px : 40px;
+                        padding-right: root.compact ? 16px : 40px;
+                        spacing: 18px;
+                        HorizontalLayout {
+                            spacing: 14px;
+                            Heading { text: "Shares"; }
+                            Text { text: root.share-status; horizontal-stretch: 1; vertical-alignment: center; color: Theme.muted; font-size: 14px; overflow: elide; }
+                            Btn { text: "Rescan all"; icon-only: root.compact; icon: @image-url("icons/retry.svg"); clicked => { root.shares-rescan(); } }
+                        }
+                        Card {
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                padding: 8px;
+                                if root.share-rows.length == 0: Muted { text: "Share a folder below: everything in it, and below it, becomes searchable."; horizontal-alignment: center; vertical-alignment: center; vertical-stretch: 1; font-size: 14px; }
+                                if root.share-rows.length > 0: ListView {
+                                    vertical-stretch: 1;
+                                    for item[i] in root.share-rows: ShareLine {
+                                        item: item;
+                                        toggle => { root.share-toggle(i); }
+                                        remove => { root.share-remove(i); }
+                                    }
+                                }
+                            }
+                        }
+                        Card {
+                            VerticalLayout {
+                                padding: 18px;
+                                spacing: 12px;
+                                Text { text: "Share a folder (and everything below it)"; font-weight: 600; font-size: 15px; color: Theme.text; }
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    share-name := LineEdit { width: root.compact ? 110px : 200px; placeholder-text: "name people see"; }
+                                    share-path := LineEdit { horizontal-stretch: 1; placeholder-text: "folder path"; }
+                                    share-public := CheckBox { text: "Public"; checked: true; }
+                                    Btn {
+                                        text: "Share";
+                                        icon-only: root.compact;
+                                        icon: @image-url("icons/plus.svg");
+                                        primary: true;
+                                        clicked => {
+                                            root.share-add(share-name.text, share-path.text, share-public.checked);
+                                            share-name.text = "";
+                                            share-path.text = "";
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Settings
+                Rectangle {
+                    visible: root.tab == 6;
+                    VerticalLayout {
+                        padding: root.compact ? 16px : 32px;
+                        padding-left: root.compact ? 16px : 40px;
+                        padding-right: root.compact ? 16px : 40px;
+                        spacing: 18px;
+                        alignment: start;
+                        Heading { text: "Settings"; }
+                        Card {
+                            VerticalLayout {
+                                padding: 22px;
+                                spacing: 14px;
+                                Field { label: "Nick"; nick-edit := LineEdit { text <=> root.nick; } }
+                                Field { label: "Download folder"; LineEdit { text <=> root.download-dir; } }
+                                Field { label: "Upload slots"; SpinBox { minimum: 1; maximum: 20; value <=> root.slots; } }
+                                Field { label: "Freenet node"; LineEdit { text <=> root.freenet-url; } }
+                                Field { label: "Theme"; theme-box := ComboBox { model: ["System", "Light", "Dark"]; current-index <=> root.theme; } }
+                                HorizontalLayout {
+                                    alignment: end;
+                                    Btn { text: "Save"; icon: @image-url("icons/check.svg"); primary: true; clicked => { root.settings-save(); } }
                                 }
                             }
                         }
                     }
                 }
             }
-            Tab {
-                title: "Settings";
-                VerticalBox {
-                    alignment: start;
-                    HorizontalBox { Text { text: "Nick"; min-width: 140px; vertical-alignment: center; } nick-edit := LineEdit { text <=> root.nick; } }
-                    HorizontalBox { Text { text: "Download folder"; min-width: 140px; vertical-alignment: center; } LineEdit { text <=> root.download-dir; } }
-                    HorizontalBox { Text { text: "Upload slots"; min-width: 140px; vertical-alignment: center; } SpinBox { minimum: 1; maximum: 20; value <=> root.slots; } }
-                    HorizontalBox { Text { text: "Freenet node"; min-width: 140px; vertical-alignment: center; } LineEdit { text <=> root.freenet-url; } }
-                    HorizontalBox { Text { text: "Theme"; min-width: 140px; vertical-alignment: center; } theme-box := ComboBox { model: ["System", "Light", "Dark"]; current-index <=> root.theme; } }
-                    HorizontalBox { Button { text: "Save"; clicked => { root.settings-save(); } } }
+            Rectangle {
+                height: 30px;
+                Rectangle { y: 0; height: 1px; background: Theme.border; }
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    Muted { text: root.status; vertical-alignment: center; }
                 }
             }
         }
-        Text { text: root.status; color: #888; }
     }
 }

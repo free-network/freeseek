@@ -20,7 +20,7 @@ use freeseek_core::rtc::supervisor::{Options, Supervisor};
 use freeseek_core::rtc::Rtc;
 use freeseek_core::transfer::{State, Transfers};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementRoot};
-use slint::{ComponentHandle, Model, ModelRc, StandardListViewItem, Weak};
+use slint::{ComponentHandle, Model, ModelRc, Weak};
 use tokio::sync::watch;
 
 /// Freenet and topic gossip settle in seconds; missed Freenet notifications wait for the 30 s refetch.
@@ -133,8 +133,8 @@ fn on_ui<T: Send + 'static>(ui: &Weak<AppWindow>, f: impl FnOnce(&AppWindow) -> 
     rx.recv().expect("the UI thread didn't answer")
 }
 
-fn rows(model: ModelRc<ModelRc<StandardListViewItem>>) -> Vec<Vec<String>> {
-    model.iter().map(|row| row.iter().map(|cell| cell.text.to_string()).collect()).collect()
+fn rows<T: Clone + 'static>(model: ModelRc<T>) -> Vec<T> {
+    model.iter().collect()
 }
 
 /// Waits until `check` (run on the UI thread) returns something, failing with what the window
@@ -164,9 +164,10 @@ fn element(ui: &AppWindow, role: AccessibleRole, label: &str) -> ElementHandle {
 }
 
 /// Clicks the button labelled `label`.
-fn click(ui: &Weak<AppWindow>, label: &'static str) {
+fn click(ui: &Weak<AppWindow>, label: impl Into<String>) {
+    let label: String = label.into();
     on_ui(ui, move |ui| {
-        let button = element(ui, AccessibleRole::Button, label);
+        let button = element(ui, AccessibleRole::Button, &label);
         assert_eq!(button.accessible_enabled(), Some(true), "{label} is disabled");
         button.invoke_accessible_default_action();
     });
@@ -196,8 +197,8 @@ fn type_into(ui: &Weak<AppWindow>, id: &'static str, text: String) {
     });
 }
 
-fn row_with(table: &[Vec<String>], needle: &str) -> Option<usize> {
-    table.iter().position(|row| row.iter().any(|cell| cell.contains(needle)))
+fn position<T>(rows: &[T], pick: impl Fn(&T) -> bool) -> Option<usize> {
+    rows.iter().position(pick)
 }
 
 #[test]
@@ -265,27 +266,21 @@ fn script(ui: &Weak<AppWindow>, rt: &tokio::runtime::Handle, bob: &Bob, download
     // Online, and Bob is in the directory (from Freenet).
     wait(ui, "being online", |ui| ui.get_status().contains("Online as").then_some(()));
     open_tab(ui, "Users");
-    let users = wait(ui, "bob in Users", |ui| {
-        let users = rows(ui.get_user_rows());
-        row_with(&users, "bob").map(|_| users)
-    });
-    let bob_row = row_with(&users, "bob").unwrap();
-    assert_eq!(users[bob_row][1], "1248", "bob shares 1 248 files");
+    let bob_user = wait(ui, "bob in Users", |ui| rows(ui.get_user_rows()).into_iter().find(|u| u.nick == "bob"));
+    assert_eq!(bob_user.files, 1248, "bob shares 1 248 files");
+    assert_eq!(bob_user.initials, "BO");
 
     // Browse Bob: his shares, then folders; 1 200 files come a page at a time.
-    on_ui(ui, move |ui| ui.set_user_row(bob_row as i32));
-    click(ui, "Browse");
-    wait(ui, "bob's shares", |ui| (ui.get_tab() == 1 && row_with(&rows(ui.get_browse_rows()), "Music").is_some()).then_some(()));
-    assert!(on_ui(ui, |ui| ui.get_browse_user().contains("bob")));
-    on_ui(ui, |ui| ui.set_browse_row(0));
-    click(ui, "Open");
+    click(ui, "Browse bob");
+    wait(ui, "bob's shares", |ui| (ui.get_tab() == 1 && rows(ui.get_browse_rows()).iter().any(|r| r.name == "Music" && r.dir)).then_some(()));
+    assert!(on_ui(ui, |ui| ui.get_browse_user().contains("bob") && ui.get_browse_stats().contains("1248 files")));
+    click(ui, "Open Music");
     let top = wait(ui, "Music's folders", |ui| {
         let r = rows(ui.get_browse_rows());
         (ui.get_browse_path() == "Music" && r.len() == 2).then_some(r)
     });
-    let big = row_with(&top, "Big").unwrap();
-    on_ui(ui, move |ui| ui.set_browse_row(big as i32));
-    click(ui, "Open");
+    assert!(position(&top, |r| r.name == "Big").is_some());
+    click(ui, "Open Big");
     wait(ui, "a first page", |ui| (rows(ui.get_browse_rows()).len() == 500 && ui.get_browse_has_more()).then_some(()));
     click(ui, "More");
     wait(ui, "a second page", |ui| (rows(ui.get_browse_rows()).len() == 1000).then_some(()));
@@ -294,9 +289,12 @@ fn script(ui: &Weak<AppWindow>, rt: &tokio::runtime::Handle, bob: &Bob, download
         let r = rows(ui.get_browse_rows());
         (r.len() == 1200 && !ui.get_browse_has_more()).then_some(r)
     });
-    assert_eq!(all[1199][0], "file 1199.txt");
+    assert_eq!((all[1199].name.as_str(), all[1199].kind.as_str()), ("file 1199.txt", "doc"));
+    assert_eq!(on_ui(ui, |ui| rows(ui.get_browse_crumbs())), ["Shares", "Music", "Big"]);
     click(ui, "Up");
     wait(ui, "back in Music", |ui| (ui.get_browse_path() == "Music").then_some(()));
+    click(ui, "Shares");
+    wait(ui, "back at the shares", |ui| (ui.get_browse_path() == "" && rows(ui.get_browse_rows()).iter().any(|r| r.name == "Music")).then_some(()));
 
     // Search: Bob answers over the search topic.
     open_tab(ui, "Search");
@@ -306,25 +304,34 @@ fn script(ui: &Weak<AppWindow>, rt: &tokio::runtime::Handle, bob: &Bob, download
         let r = rows(ui.get_search_rows());
         (!r.is_empty()).then_some(r)
     });
-    assert_eq!(hits, vec![vec!["bob".to_string(), "Music/Artist/Album 2".into(), "05 Song 205.flac".into(), "3.9 KiB".into(), "2".into()]]);
+    let hit = &hits[0];
+    assert_eq!(hits.len(), 1);
+    assert_eq!(
+        (hit.nick.as_str(), hit.folder.as_str(), hit.name.as_str(), hit.size.as_str(), hit.slots, hit.kind.as_str()),
+        ("bob", "Music/Artist/Album 2", "05 Song 205.flac", "3.9 KiB", 2, "audio")
+    );
+    // The filters: no video among the results, then all of them again.
+    click(ui, "Video 0");
+    wait(ui, "no video", |ui| ui.get_search_rows().row_count().eq(&0).then_some(()));
+    click(ui, "All 1");
+    wait(ui, "the hit again", |ui| ui.get_search_rows().row_count().eq(&1).then_some(()));
 
     // Download that file, then its whole folder.
-    on_ui(ui, |ui| ui.set_search_row(0));
-    click(ui, "Download file");
+    click(ui, "Download 05 Song 205.flac");
     open_tab(ui, "Transfers");
     wait(ui, "the download to finish", |ui| {
         let r = rows(ui.get_transfer_rows());
-        r.iter().any(|row| row[0] == "↓" && row[2] == "05 Song 205.flac" && row[6] == "done").then_some(())
+        r.iter().any(|t| !t.upload && t.name == "05 Song 205.flac" && t.state == "done").then_some(())
     });
     let expected = std::fs::read(music.join("Artist/Album 2/05 Song 205.flac")).unwrap();
     assert_eq!(std::fs::read(downloads.join("05 Song 205.flac")).unwrap(), expected);
 
     open_tab(ui, "Search");
-    click(ui, "Download folder");
+    click(ui, "Download folder Music/Artist/Album 2");
     open_tab(ui, "Transfers");
     wait(ui, "the folder to finish", |ui| {
         let r = rows(ui.get_transfer_rows());
-        (r.iter().filter(|row| row[0] == "↓" && row[6] == "done").count() == 13).then_some(())
+        (r.iter().filter(|t| !t.upload && t.state == "done").count() == 13).then_some(())
     });
     assert_eq!(files_under(&downloads.join("Album 2")), files_under(&music.join("Artist/Album 2")));
     click(ui, "Clear finished");
@@ -337,7 +344,7 @@ fn script(ui: &Weak<AppWindow>, rt: &tokio::runtime::Handle, bob: &Bob, download
     click(ui, "Share");
     wait(ui, "Mine shared", |ui| {
         let r = rows(ui.get_share_rows());
-        (row_with(&r, "Mine").is_some() && ui.get_share_status().contains("1 files")).then_some(())
+        (position(&r, |s| s.name == "Mine").is_some() && ui.get_share_status().contains("1 files")).then_some(())
     });
     type_into(ui, "share-name", "Secret".into());
     type_into(ui, "share-path", secret.display().to_string());
@@ -345,9 +352,9 @@ fn script(ui: &Weak<AppWindow>, rt: &tokio::runtime::Handle, bob: &Bob, download
     click(ui, "Share");
     let shares = wait(ui, "Secret shared", |ui| {
         let r = rows(ui.get_share_rows());
-        row_with(&r, "Secret").map(|_| r)
+        r.into_iter().find(|s| s.name == "Secret")
     });
-    assert_eq!(shares[row_with(&shares, "Secret").unwrap()][2], "buddies");
+    assert!(!shares.public, "Secret is for buddies");
 
     // Bob browses Alice and downloads from her: an upload in her Transfers.
     let alice_id = wait(ui, "our peer id", |ui| ui.get_status().split("Online as ").nth(1).map(|s| s.split(' ').next().unwrap().to_owned()));
@@ -362,7 +369,7 @@ fn script(ui: &Weak<AppWindow>, rt: &tokio::runtime::Handle, bob: &Bob, download
     assert_eq!(names, ["Mine"], "Secret is for buddies");
     open_tab(ui, "Transfers");
     wait(ui, "an upload to bob", |ui| {
-        rows(ui.get_transfer_rows()).iter().any(|row| row[0] == "↑" && row[1] == "bob" && row[2] == "recipe.txt" && row[6] == "done").then_some(())
+        rows(ui.get_transfer_rows()).iter().any(|t| t.upload && t.nick == "bob" && t.name == "recipe.txt" && t.state == "done").then_some(())
     });
     rt.block_on(async {
         let mut changes = bob.peer.transfers.watch();
@@ -374,10 +381,8 @@ fn script(ui: &Weak<AppWindow>, rt: &tokio::runtime::Handle, bob: &Bob, download
 
     // Making Bob a buddy shows him Secret, and is saved.
     open_tab(ui, "Users");
-    let bob_row = wait(ui, "bob in Users", |ui| row_with(&rows(ui.get_user_rows()), "bob"));
-    on_ui(ui, move |ui| ui.set_user_row(bob_row as i32));
-    click(ui, "Buddy / not buddy");
-    wait(ui, "bob a buddy", |ui| rows(ui.get_user_rows()).iter().any(|r| r[0] == "bob" && r[4] == "yes").then_some(()));
+    click(ui, "Buddy bob");
+    wait(ui, "bob a buddy", |ui| rows(ui.get_user_rows()).iter().any(|u| u.nick == "bob" && u.buddy).then_some(()));
     let saved = std::fs::read_to_string(alice_dir.join("settings.json")).unwrap();
     assert!(saved.contains(&bob_id), "buddies are saved: {saved}");
     let names = rt.block_on(async {
@@ -396,11 +401,11 @@ fn script(ui: &Weak<AppWindow>, rt: &tokio::runtime::Handle, bob: &Bob, download
     wait(ui, "being in the lobby", |ui| (ui.get_room() == "lobby").then_some(()));
     type_into(ui, "say", "hi bob".into());
     click(ui, "Send");
-    wait(ui, "our own message", |ui| ui.get_room_lines().iter().any(|l| l.ends_with("alice: hi bob")).then_some(()));
+    wait(ui, "our own message", |ui| ui.get_room_lines().iter().any(|l| l.mine && l.nick == "alice" && l.text == "hi bob").then_some(()));
     let mut lobby = bob_lobby.clone();
     rt.block_on(async { tokio::time::timeout(SLOW, lobby.wait_for(|m| m.iter().any(|m| m.said.text == "hi bob"))).await.expect("bob never heard alice").unwrap().len() });
     rt.block_on(bob.rooms.say("lobby", "bob", "hello alice")).unwrap();
-    wait(ui, "bob's answer", |ui| ui.get_room_lines().iter().any(|l| l.ends_with("bob: hello alice")).then_some(()));
+    wait(ui, "bob's answer", |ui| ui.get_room_lines().iter().any(|l| !l.mine && l.nick == "bob" && l.text == "hello alice").then_some(()));
 
     // A new nick reaches the directory.
     open_tab(ui, "Settings");

@@ -1,0 +1,60 @@
+import { Palette } from "std-widgets.slint";
+import "fonts/SpaceGrotesk-Bold.ttf";
+
+// The two palettes of the design (blue, white, grey). Dark follows the style's palette, so it
+// tracks the system or the forced scheme alike: once a scheme has been forced,
+// Palette.color-scheme no longer says what the system uses, but the background still shows it.
+export global Theme {
+    out property <bool> dark: Palette.background.to-hsv().value < 0.5;
+
+    out property <color> bg: dark ? #111418 : #F4F6F9;
+    out property <color> side: dark ? #171A1F : #FFFFFF;
+    out property <color> panel: dark ? #181B21 : #FFFFFF;
+    out property <color> raised: dark ? #1E2228 : #F4F6F9;
+    out property <color> hover: dark ? #1D2128 : #F6F8FB;
+    out property <color> selected: dark ? #1F2A3D : #E6EFFF;
+    out property <color> border: dark ? #262A31 : #E1E5EB;
+    out property <color> line: dark ? #22262D : #EDF0F4;
+    out property <color> track: dark ? #2E333B : #E1E5EB;
+    out property <color> outline: dark ? #3A4049 : #D5DAE1;
+
+    out property <color> text: dark ? #EEF1F5 : #151A22;
+    out property <color> text2: dark ? #B6BCC6 : #4A5160;
+    out property <color> muted: dark ? #959CA8 : #5E6573;
+
+    out property <color> accent: dark ? #4C8DFF : #2563EB;
+    out property <color> on-accent: dark ? #111418 : #FFFFFF;
+    out property <color> accent2: dark ? #8DB8FF : #1D4FD8;
+    out property <color> accent-soft: dark ? #4C8DFF2E : #E6EFFF;
+    out property <color> chip-text: dark ? #CFE0FF : #1D4FD8;
+    out property <color> strong: dark ? #F2F4F7 : #151A22;
+    out property <color> on-strong: dark ? #111418 : #FFFFFF;
+
+    out property <string> heading-font: "Space Grotesk";
+    out property <length> radius: 14px;
+}
+
+// Icon and tint for a file kind: folder, audio, video, image, doc, archive, file.
+export global Kinds {
+    pure public function icon(kind: string) -> image {
+        if kind == "folder" { return @image-url("icons/folder.svg"); }
+        if kind == "audio" { return @image-url("icons/audio.svg"); }
+        if kind == "video" { return @image-url("icons/video.svg"); }
+        if kind == "image" { return @image-url("icons/image.svg"); }
+        if kind == "doc" { return @image-url("icons/doc.svg"); }
+        if kind == "archive" { return @image-url("icons/archive.svg"); }
+        return @image-url("icons/file.svg");
+    }
+    pure public function fg(kind: string) -> color {
+        if kind == "folder" || kind == "audio" { return Theme.accent2; }
+        if kind == "video" || kind == "image" { return Theme.dark ? #C9D2DE : #4A5160; }
+        if kind == "doc" || kind == "archive" { return Theme.dark ? #F2F4F7 : #1E3A8A; }
+        return Theme.muted;
+    }
+    pure public function bg(kind: string) -> color {
+        if kind == "folder" || kind == "audio" { return Theme.accent-soft; }
+        if kind == "video" || kind == "image" { return Theme.dark ? #C9D2DE29 : #EDF0F4; }
+        if kind == "doc" || kind == "archive" { return Theme.dark ? #F2F4F729 : #DCE7FA; }
+        return Theme.raised;
+    }
+}

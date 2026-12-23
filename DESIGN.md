@@ -14,7 +14,7 @@ macOS, Windows and Android. Freenet finds people; libp2p-rtc moves the data.
 | Search | signed query flooded on a libp2p-rtc app topic, results on a channel back | `crates/core/src/peer.rs` |
 | Browse, transfers | libp2p-rtc message channels | `crates/core/src/peer.rs`, `transfer.rs` |
 | The node | rtc-node from libp2p-rtc's nightly release, driven over its v3 WebSocket API | `crates/core/src/rtc/` |
-| UI | Slint; tokio runtime beside the UI thread. Theme: Slint's `Palette.color-scheme`, following the system (live) unless Settings forces light or dark (`theme` in settings.json) | `crates/app/` |
+| UI | Slint; tokio runtime beside the UI thread. Sidebar + pages of typed rows (`ui/app.slint`), own widgets (`ui/widgets.slint`), SVG icons and Space Grotesk (OFL) bundled. Theme (`ui/theme.slint`): blue/white/grey, dark or light from the style's palette, which follows the system (live) unless Settings forces one (`theme` in settings.json). Below 820 px wide the sidebar shows icons only and rows drop columns | `crates/app/` |
 
 ```
 crates/types     shared types: signed items, contract params, wire messages (wasm-safe)
@@ -131,14 +131,15 @@ With the `freenet` binary (CI's `freenet` job installs Freenet's release):
   (`freeseek::start`: services, rtc-node, Freenet client) runs on Slint's headless testing backend
   against a second peer built from freeseek-core and a private Freenet node. A script thread drives
   it like a user: it types into fields (by element id) and clicks tabs and buttons (by
-  accessible role and label) through `i-slint-backend-testing`, and reads the tables' models. It
+  accessible role and label) through `i-slint-backend-testing`, and reads the pages' row models. It
   covers Users (the peer from the directory), Browse (shares, folders, paging 1 200 files with
-  More, Up), Search, downloading a file and a whole folder (bytes checked on disk), Transfers
+  More, Up, the path crumbs), Search (and its type filter), downloading a file and a whole folder (bytes checked on disk), Transfers
   (done, Clear finished), Shares (public and buddies-only, typed in), an upload to the peer,
   making it a buddy (it then sees the buddies-only share; saved to settings.json), Rooms both ways,
   a nick change reaching the peer's directory, and the Dark theme chosen in the combobox and saved.
 
   Debug builds compile the UI with Slint's debug info (`build.rs`), which the element search
-  needs. Each table's selected row is a window property (`search-row` and so on), so the test
-  selects rows the way a click would leave them. `NodeSource::Spawn` takes extra rtc-node
+  needs. Every row action is a button of its own, labelled with what it acts on ("Download
+  05 Song 205.flac", "Browse bob"), which is how the test (and screen readers) pick it. Filters
+  are applied in Rust, which maps a shown row back to its item. `NodeSource::Spawn` takes extra rtc-node
   flags, which the test uses to keep the nodes on loopback.

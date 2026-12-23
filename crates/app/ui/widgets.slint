@@ -1,0 +1,287 @@
+import { Theme, Kinds } from "theme.slint";
+
+// Stretches across its row and centres the picture, so it lines up with the text beside it.
+export component Icon inherits Image {
+    in property <color> color: Theme.text;
+    in property <length> size: 18px;
+    width: root.size;
+    min-height: root.size;
+    image-fit: contain;
+    colorize: root.color;
+    image-rendering: smooth;
+    accessible-role: none;
+}
+
+// A text button; `primary` fills it with the accent.
+export component Btn inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> has-icon: true;
+    in property <bool> primary;
+    in property <bool> enabled: true;
+    // Only the icon shows (narrow windows); screen readers still get the text.
+    in property <bool> icon-only;
+    callback clicked();
+    min-height: 40px;
+    min-width: 40px;
+    border-radius: 12px;
+    background: !root.enabled ? Theme.raised : root.primary ? (touch.has-hover ? Theme.accent.brighter(0.12) : Theme.accent) : (touch.has-hover ? Theme.hover : Theme.panel);
+    border-width: root.primary ? 0 : 1px;
+    border-color: Theme.outline;
+    opacity: root.enabled ? 1 : 0.5;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    forward-focus: focus;
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == " " || event.text == "\n" { root.clicked(); return accept; }
+            reject
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-left: root.icon-only ? 10px : 16px;
+        padding-right: root.icon-only ? 10px : 16px;
+        spacing: 8px;
+        alignment: center;
+        if root.has-icon: Icon {
+            source: root.icon;
+            size: 16px;
+            color: root.primary ? Theme.on-accent : Theme.text;
+        }
+        if !root.icon-only: Text {
+            text: root.text;
+            vertical-alignment: center;
+            font-weight: root.primary ? 700 : 600;
+            font-size: 13px;
+            color: root.primary ? Theme.on-accent : Theme.text;
+        }
+    }
+    if focus.has-focus: Rectangle {
+        border-radius: parent.border-radius;
+        border-width: 2px;
+        border-color: Theme.accent2;
+    }
+}
+
+// An icon-only button; `label` is what screen readers (and the UI test) know it by.
+export component IconBtn inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> primary;
+    in property <bool> enabled: true;
+    in property <length> size: 36px;
+    callback clicked();
+    width: root.size;
+    min-height: root.size;
+    opacity: root.enabled ? 1 : 0.4;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    Rectangle {
+        height: root.size;
+        border-radius: 10px;
+        background: root.primary ? (touch.has-hover ? Theme.accent.brighter(0.12) : Theme.accent) : (touch.has-hover ? Theme.selected : Theme.raised);
+        touch := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+        Icon { source: root.icon; size: 16px; color: root.primary ? Theme.on-accent : Theme.text; }
+    }
+}
+
+// A toggle chip, as in the search filters.
+export component Chip inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> has-icon;
+    in property <bool> active;
+    callback clicked();
+    height: 34px;
+    border-radius: 17px;
+    background: root.active ? Theme.strong : (touch.has-hover ? Theme.hover : transparent);
+    border-width: root.active ? 0 : 1px;
+    border-color: Theme.outline;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-checked: root.active;
+    accessible-enabled: true;
+    accessible-action-default => { root.clicked(); }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 6px;
+        if root.has-icon: Icon {
+            source: root.icon;
+            size: 14px;
+            color: root.active ? Theme.on-strong : Theme.accent2;
+        }
+        Text {
+            text: root.text;
+            vertical-alignment: center;
+            font-size: 13px;
+            font-weight: root.active ? 600 : 500;
+            color: root.active ? Theme.on-strong : Theme.chip-text;
+        }
+    }
+}
+
+// A status pill. tone: good, wait, plain, strong.
+export component Pill inherits Rectangle {
+    in property <string> text;
+    in property <string> tone: "plain";
+    in property <length> limit: 400px;
+    width: min(label.preferred-width + 20px, root.limit);
+    min-height: 24px;
+    Rectangle {
+        height: 24px;
+        border-radius: 12px;
+        background: root.tone == "good" ? Theme.accent-soft : root.tone == "strong" ? Theme.strong : Theme.raised;
+    }
+    label := Text {
+        width: parent.width - 20px;
+        overflow: elide;
+        horizontal-alignment: center;
+        text: root.text;
+        font-size: 12px;
+        font-weight: 600;
+        color: root.tone == "good" ? Theme.accent2 : root.tone == "strong" ? Theme.on-strong : root.tone == "wait" ? Theme.text : Theme.muted;
+    }
+}
+
+export component Avatar inherits Rectangle {
+    in property <string> initials;
+    in property <int> hue;
+    in property <length> size: 30px;
+    width: root.size;
+    min-height: root.size;
+    Rectangle {
+        height: root.size;
+        border-radius: root.size / 2;
+        background: Theme.dark
+            ? [#C9D2DE, #4C8DFF, #8DB8FF, #F2F4F7][Math.mod(root.hue, 4)]
+            : [#C9D2DE, #A9C8FF, #D5DAE1, #DCE7FA][Math.mod(root.hue, 4)];
+    }
+    Text {
+        text: root.initials;
+        font-weight: 700;
+        font-size: root.size * 0.4;
+        color: #111418;
+    }
+}
+
+export component FileTile inherits Rectangle {
+    in property <string> kind;
+    in property <length> size: 40px;
+    width: root.size;
+    min-height: root.size;
+    Rectangle {
+        height: root.size;
+        border-radius: root.size * 0.3;
+        background: Kinds.bg(root.kind);
+    }
+    Icon { source: Kinds.icon(root.kind); color: Kinds.fg(root.kind); size: root.size / 2; }
+}
+
+export component Bar inherits Rectangle {
+    in property <float> progress;
+    in property <color> fill: Theme.accent2;
+    height: 8px;
+    border-radius: 4px;
+    background: Theme.track;
+    Rectangle {
+        x: 0;
+        width: parent.width * clamp(root.progress, 0, 1);
+        border-radius: 4px;
+        background: root.fill;
+    }
+}
+
+// Takes no more height than it needs unless given a vertical-stretch.
+export component Card inherits Rectangle {
+    vertical-stretch: 0;
+    background: Theme.panel;
+    border-radius: 20px;
+    border-width: 1px;
+    border-color: Theme.border;
+}
+
+export component Heading inherits Text {
+    font-family: Theme.heading-font;
+    font-weight: 700;
+    font-size: 30px;
+    color: Theme.text;
+    letter-spacing: -0.6px;
+}
+
+// The small capitals over a table's columns.
+export component ColumnTitle inherits Text {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.8px;
+    color: Theme.muted;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+export component NavItem inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <bool> active;
+    in property <string> badge;
+    in property <string> note;
+    in property <bool> dot;
+    in property <bool> compact;
+    callback clicked();
+    height: 44px;
+    border-radius: 12px;
+    background: root.active ? Theme.selected : (touch.has-hover ? Theme.hover : transparent);
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-item-selected: root.active;
+    accessible-action-default => { root.clicked(); }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 12px;
+        Icon {
+            source: root.icon;
+            color: root.active ? Theme.accent : Theme.text2;
+        }
+        if !root.compact: Text {
+            text: root.text;
+            vertical-alignment: center;
+            font-size: 14px;
+            font-weight: root.active ? 600 : 400;
+            color: root.active ? Theme.text : Theme.text2;
+            horizontal-stretch: 1;
+        }
+        if root.badge != "" && !root.compact: Rectangle {
+            width: max(20px, badge-text.preferred-width + 12px);
+            Rectangle { height: 20px; border-radius: 10px; background: Theme.accent2; }
+            badge-text := Text { text: root.badge; font-size: 12px; font-weight: 600; color: Theme.on-accent; }
+        }
+        if root.note != "": Text { text: root.note; vertical-alignment: center; font-size: 12px; color: Theme.muted; }
+        if root.dot: Rectangle {
+            width: 8px;
+            Rectangle { height: 8px; border-radius: 4px; background: Theme.accent; }
+        }
+    }
+}
