@@ -191,3 +191,20 @@ pub enum Command {
     SharesRescan,
     SettingsSave(Settings),
 }
+
+/// From a browser to freeseekd's WebSocket: a login first, then commands.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum ToDaemon {
+    Login { password: String },
+    Command(Command),
+}
+
+/// From freeseekd's WebSocket to a browser.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum ToWindow {
+    /// The password was right: updates follow, the latest of each kind first.
+    Welcome,
+    /// It wasn't; the connection closes.
+    Denied,
+    Update(Update),
+}

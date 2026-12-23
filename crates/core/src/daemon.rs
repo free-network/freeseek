@@ -3,19 +3,23 @@
 //!
 //! The file is the truth: on start and on reload (SIGHUP) the index's shares become exactly its
 //! `[[share]]`s, and nick and buddies follow it; nothing is written back. Shares are rescanned
-//! every `rescan_minutes`.
+//! every `rescan_minutes`. With a `web_password` it also serves the window to browsers
+//! ([`crate::web`]): searching, downloading (to `download_dir`), chat, and Shares and Settings,
+//! which edit the file (comments and layout kept) and apply it as a reload does.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
 
-use crate::index::Index;
+use crate::index::{Index, Root};
 use crate::service::{NodeSource, RunOptions, Service};
 use crate::transfer::{Direction, State};
+use crate::view::{Host, View};
+use freeseek_types::ui;
 
 pub const USAGE: &str = "usage: freeseekd [--config <file.toml>]
 
@@ -41,6 +45,13 @@ pub struct Config {
     /// Minutes between rescans of every share; 0: only on start and reload.
     #[serde(default = "default_rescan")]
     pub rescan_minutes: u64,
+    /// Where downloads from the web UI go; default `<data_dir>/downloads`.
+    pub download_dir: Option<PathBuf>,
+    /// The web UI's address; it's served only with a `web_password`. Plain HTTP: anything but
+    /// loopback belongs behind a TLS proxy.
+    #[serde(default = "default_web_listen")]
+    pub web_listen: String,
+    pub web_password: Option<String>,
     #[serde(default, rename = "share")]
     pub shares: Vec<Share>,
 }
@@ -66,6 +77,9 @@ fn default_freenet_url() -> String {
 fn default_rescan() -> u64 {
     60
 }
+fn default_web_listen() -> String {
+    "127.0.0.1:7720".into()
+}
 fn yes() -> bool {
     true
 }
@@ -80,6 +94,7 @@ impl Config {
             share.path = base.join(&share.path);
         }
         config.data_dir = config.data_dir.map(|d| base.join(d));
+        config.download_dir = config.download_dir.map(|d| base.join(d));
         config.check()?;
         Ok(config)
     }
@@ -91,6 +106,9 @@ impl Config {
         }
         if self.slots == 0 {
             bail!("slots must be at least 1");
+        }
+        if self.web_password.as_deref() == Some("") {
+            bail!("web_password is empty: leave it out to serve no web UI");
         }
         let mut names = HashSet::new();
         for share in &self.shares {
@@ -141,6 +159,9 @@ pub struct Daemon {
     file: PathBuf,
     config: Mutex<Config>,
     data: PathBuf,
+    /// The web UI's view logic and address, once it serves one.
+    view: OnceLock<Arc<View>>,
+    web: OnceLock<std::net::SocketAddr>,
 }
 
 impl Daemon {
@@ -153,20 +174,27 @@ impl Daemon {
         let index = Arc::new(Index::open(&data.join("index.db")).context("opening the share index")?);
         sync_shares(&index, &config.shares)?;
         let service = Service::new(index, config.nick.trim(), config.buddies.iter().cloned())?;
-        Ok(Arc::new(Daemon { service, file: file.to_owned(), config: Mutex::new(config), data }))
+        Ok(Arc::new(Daemon { service, file: file.to_owned(), config: Mutex::new(config), data, view: OnceLock::new(), web: OnceLock::new() }))
     }
 
     pub fn config(&self) -> Config {
         self.config.lock().expect("lock").clone()
     }
 
-    /// Re-reads the config and applies it. A config that doesn't load changes nothing.
-    pub async fn reload(&self) -> Result<()> {
-        let new = Config::load(&self.file)?;
+    /// Where the web UI listens, once it does.
+    pub fn web_addr(&self) -> Option<std::net::SocketAddr> {
+        self.web.get().copied()
+    }
+
+    fn download_dir(&self) -> PathBuf {
+        self.config().download_dir.unwrap_or_else(|| self.data.join("downloads"))
+    }
+
+    /// Makes `new` the config: shares, nick and buddies follow it; returns the shares to scan.
+    /// Blocks (the index).
+    fn apply(&self, new: Config) -> Result<Vec<i64>> {
+        let added = sync_shares(&self.service.index, &new.shares)?;
         let old = std::mem::replace(&mut *self.config.lock().expect("lock"), new.clone());
-        let index = self.service.index.clone();
-        let shares = new.shares.clone();
-        let added = tokio::task::spawn_blocking(move || sync_shares(&index, &shares)).await??;
         if new.nick != old.nick {
             self.service.set_nick(new.nick.trim());
         }
@@ -176,14 +204,42 @@ impl Daemon {
             ("freenet_url", new.freenet_url != old.freenet_url),
             ("data_dir", new.data_dir != old.data_dir),
             ("reports", new.reports != old.reports),
+            ("web_listen", new.web_listen != old.web_listen),
+            ("web_password", new.web_password != old.web_password),
         ] {
             if changed {
                 tracing::warn!(setting = what, "changed: takes effect when freeseekd starts again");
             }
         }
+        self.service.update_totals();
+        if let Some(view) = self.view.get() {
+            view.show_shares(None);
+        }
+        Ok(added)
+    }
+
+    /// Re-reads the config and applies it. A config that doesn't load changes nothing.
+    pub async fn reload(self: &Arc<Self>) -> Result<()> {
+        let daemon = self.clone();
+        let added = tokio::task::spawn_blocking(move || daemon.apply(Config::load(&daemon.file)?)).await??;
         self.scan(Some(added)).await;
         tracing::info!(file = %self.file.display(), "config reloaded");
         Ok(())
+    }
+
+    /// Changes the config file (keeping its comments and layout), then applies it. A change that
+    /// makes it invalid isn't written. Blocks.
+    fn edit(&self, change: impl FnOnce(&mut toml_edit::DocumentMut) -> Result<()>) -> Result<Vec<i64>> {
+        let text = std::fs::read_to_string(&self.file).with_context(|| format!("reading {}", self.file.display()))?;
+        let mut doc: toml_edit::DocumentMut = text.parse().with_context(|| format!("parsing {}", self.file.display()))?;
+        change(&mut doc)?;
+        // Checked where it will live: relative paths are from that folder.
+        let next = self.file.with_extension("toml.next");
+        std::fs::write(&next, doc.to_string())?;
+        let config = Config::load(&next).inspect_err(|_| drop(std::fs::remove_file(&next)))?;
+        std::fs::rename(&next, &self.file)?;
+        tracing::info!(file = %self.file.display(), "config changed from the web UI");
+        self.apply(config)
     }
 
     /// Scans shares (`only` these ids, or all) and republishes our totals.
@@ -202,6 +258,9 @@ impl Daemon {
             tracing::error!(error = %e, "the scan panicked");
         }
         self.service.update_totals();
+        if let Some(view) = self.view.get() {
+            view.show_shares(None);
+        }
     }
 
     /// Runs until SIGTERM or Ctrl-C: the service, rescans, reloads on SIGHUP, and logs what
@@ -211,6 +270,25 @@ impl Daemon {
         let opts = RunOptions { node, data: self.data.clone(), reports: config.reports, freenet_url: config.freenet_url.clone(), slots: config.slots };
         let mut service = tokio::spawn(self.service.clone().run(opts));
         tokio::spawn(log_events(self.service.clone()));
+        if let Some(password) = config.web_password.clone() {
+            let listener = tokio::net::TcpListener::bind(&config.web_listen).await.with_context(|| format!("listening on {}", config.web_listen))?;
+            let addr = listener.local_addr()?;
+            let _ = self.web.set(addr);
+            let host = Arc::new(DaemonHost(Arc::downgrade(&self)));
+            let view = self.view.get_or_init(|| View::start(self.service.clone(), host, tokio::runtime::Handle::current())).clone();
+            if !crate::web::bundled() {
+                tracing::error!("this freeseekd was built without its web UI (run scripts/web.sh, then build again): the page only says so");
+            }
+            if !addr.ip().is_loopback() {
+                tracing::warn!(%addr, "the web UI is plain HTTP: put a TLS proxy in front of it");
+            }
+            tracing::info!(url = %format!("http://{addr}/"), "web UI");
+            tokio::spawn(async move {
+                if let Err(e) = crate::web::serve(listener, &password, view).await {
+                    tracing::error!(error = %e, "the web UI stopped");
+                }
+            });
+        }
         self.scan(None).await;
         let every = Duration::from_secs(config.rescan_minutes.max(1) * 60);
         let mut rescan = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
@@ -231,6 +309,95 @@ impl Daemon {
                 }),
             }
         }
+    }
+}
+
+/// The web UI's settings and shares live in the config file.
+struct DaemonHost(Weak<Daemon>);
+
+impl DaemonHost {
+    fn daemon(&self) -> Result<Arc<Daemon>> {
+        self.0.upgrade().ok_or_else(|| anyhow!("the daemon is stopping"))
+    }
+}
+
+/// Sets `item` to `value`, keeping the comments and spacing around the old value.
+fn put(item: &mut toml_edit::Item, value: impl Into<toml_edit::Value>) {
+    let mut value = value.into();
+    if let Some(old) = item.as_value() {
+        *value.decor_mut() = old.decor().clone();
+    }
+    *item = toml_edit::Item::Value(value);
+}
+
+fn shares_of(doc: &mut toml_edit::DocumentMut) -> Result<&mut toml_edit::ArrayOfTables> {
+    doc.entry("share").or_insert(toml_edit::Item::ArrayOfTables(Default::default())).as_array_of_tables_mut().ok_or_else(|| anyhow!("share isn't a list of [[share]] tables"))
+}
+
+impl Host for DaemonHost {
+    fn settings(&self) -> ui::Settings {
+        let Ok(daemon) = self.daemon() else { return ui::Settings::default() };
+        let c = daemon.config();
+        ui::Settings { nick: c.nick.clone(), download_dir: daemon.download_dir().display().to_string(), slots: c.slots as i32, freenet_url: c.freenet_url, theme: 0 }
+    }
+
+    fn save_settings(&self, s: ui::Settings) -> Result<String> {
+        let daemon = self.daemon()?;
+        let old = daemon.config();
+        daemon.edit(|doc| {
+            put(&mut doc["nick"], s.nick.trim());
+            put(&mut doc["slots"], i64::from(s.slots.max(1)));
+            put(&mut doc["freenet_url"], &s.freenet_url);
+            put(&mut doc["download_dir"], &s.download_dir);
+            Ok(())
+        })?;
+        let restart = old.slots != s.slots.max(1) as usize || old.freenet_url != s.freenet_url;
+        Ok(if restart { "Saved. Upload slots and the Freenet node take effect when freeseekd starts again.".into() } else { "Saved.".into() })
+    }
+
+    fn download_dir(&self) -> PathBuf {
+        self.daemon().map(|d| d.download_dir()).unwrap_or_default()
+    }
+
+    fn save_buddies(&self, buddies: &HashSet<String>) -> Result<()> {
+        let mut sorted: Vec<&String> = buddies.iter().collect();
+        sorted.sort();
+        self.daemon()?.edit(|doc| {
+            put(&mut doc["buddies"], sorted.into_iter().map(String::as_str).collect::<toml_edit::Array>());
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    fn add_share(&self, name: &str, path: &Path, public: bool) -> Result<i64> {
+        let daemon = self.daemon()?;
+        let path = path.to_str().ok_or_else(|| anyhow!("{} isn't UTF-8", path.display()))?.to_owned();
+        daemon.edit(|doc| {
+            let mut table = toml_edit::Table::new();
+            table["name"] = toml_edit::value(name);
+            table["path"] = toml_edit::value(path);
+            table["public"] = toml_edit::value(public);
+            shares_of(doc)?.push(table);
+            Ok(())
+        })?;
+        daemon.service.index.roots()?.into_iter().find(|r| r.name == name).map(|r| r.id).ok_or_else(|| anyhow!("{name} wasn't shared"))
+    }
+
+    fn remove_share(&self, root: &Root) -> Result<()> {
+        self.daemon()?.edit(|doc| {
+            shares_of(doc)?.retain(|t| t.get("name").and_then(|n| n.as_str()) != Some(root.name.as_str()));
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    fn set_share_public(&self, root: &Root, public: bool) -> Result<()> {
+        self.daemon()?.edit(|doc| {
+            let table = shares_of(doc)?.iter_mut().find(|t| t.get("name").and_then(|n| n.as_str()) == Some(root.name.as_str())).ok_or_else(|| anyhow!("{} isn't in the config", root.name))?;
+            put(&mut table["public"], public);
+            Ok(())
+        })?;
+        Ok(())
     }
 }
 

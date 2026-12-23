@@ -8,3 +8,4 @@ pub mod rtc;
 pub mod service;
 pub mod transfer;
 pub mod view;
+pub mod web;

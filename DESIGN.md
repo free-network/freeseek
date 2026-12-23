@@ -119,7 +119,16 @@ rtc-node, peer protocols, Freenet directory) without one, sharing what a TOML fi
 truth: on start and on SIGHUP the index's shares become exactly its `[[share]]`s (a moved path is
 indexed anew), nick and buddies follow it, nothing is written back; slots, freenet_url,
 data_dir and reports need a restart. A config that doesn't load on reload changes nothing.
-Shares are rescanned every `rescan_minutes` (60). Data defaults to `<data dir>/daemon`, apart from
+Shares are rescanned every `rescan_minutes` (60). With a `web_password` it also serves the window to browsers
+on `web_listen` (`127.0.0.1:7720`; plain HTTP, so anything else belongs behind a TLS proxy):
+`freeseek_core::web` serves the wasm build of the window from the binary (`rust-embed`, from
+`crates/app/web/dist`) and a WebSocket at `/ws`. The first message must be the password
+(compared as SHA-256 digests in constant time; a wrong one costs a second and closes); then the
+view logic's latest updates, live ones and commands go over it as JSON (`ToWindow`/`ToDaemon`).
+Every browser drives the same view (one search, one browse at a time). Downloads go to
+`download_dir`. Shares and Settings edit the TOML with `toml_edit` (comments and layout kept), check
+the result before it replaces the file, and apply it as a reload does. A binary built without
+the bundle logs an error and its page says how to build it; sharing and the socket still work. Data defaults to `<data dir>/daemon`, apart from
 the window's, since the file would otherwise overrule the window's shares. It only shares
 (searches, browses, uploads) and logs what happens; Windows has no SIGHUP (restart to reload).
 
@@ -151,6 +160,8 @@ buddies-only shares once allowed (`crates/core/tests/e2e.rs`).
 
 - `tests/daemon.rs`: a daemon shares from its TOML to a second peer (public only), then a reload
   swaps shares, makes the peer a buddy and renames it; a broken config changes nothing.
+  Its web UI turns a wrong password away, then sends the view, saves settings and adds and
+  removes shares into the file with its comments kept, and refuses a share it couldn't hold.
 
 With the `freenet` binary (CI's `freenet` job installs Freenet's release):
 - `cargo test -p freeseek-core --test freenet -- --ignored`: directory and rooms through a private

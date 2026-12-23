@@ -10,6 +10,13 @@ nick = "my-box"
 # rescan_minutes = 60       # 0: only on start and reload
 # reports = false           # lag and crash reports to the libp2p-rtc project
 
+# The web UI: the whole app in a browser (search, download to download_dir, chat, and Shares and
+# Settings, which edit this file). Only served with a password. Plain HTTP: keep it on loopback
+# (SSH tunnel) or put a TLS proxy in front of it.
+# web_password = "change me"
+# web_listen = "127.0.0.1:7720"
+# download_dir = "/srv/downloads"   # default: data_dir/downloads
+
 [[share]]
 name = "Music"              # what peers see
 path = "/srv/music"         # shared with everything below it
