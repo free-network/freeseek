@@ -143,3 +143,7 @@ With the `freenet` binary (CI's `freenet` job installs Freenet's release):
   05 Song 205.flac", "Browse bob"), which is how the test (and screen readers) pick it. Filters
   are applied in Rust, which maps a shown row back to its item. `NodeSource::Spawn` takes extra rtc-node
   flags, which the test uses to keep the nodes on loopback.
+
+Screenshots: `scripts/screenshots.sh [out] [width]` renders every page, dark and light, with the
+demo data in `crates/app/examples/screens.rs` (Linux, `xvfb-run`, software renderer). How to check
+a UI change with them: `.agents/skills/screenshot-verify/SKILL.md`.

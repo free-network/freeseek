@@ -8,6 +8,8 @@
   (`--test ui` for the window, `--test freenet`): CI runs both. Tests run real rtc-nodes:
   `FREESEEK_RTC_NODE=<path>` uses a local libp2p-rtc build instead of the nightly. On NixOS build
   inside `nix develop`.
+- After any change to `crates/app/ui/` (or what feeds it), look at the result: follow
+  `.agents/skills/screenshot-verify/SKILL.md`.
 - Never rebuild `crates/core/contract/freeseek_contract.wasm` casually: its hash is every
   contract's key (DESIGN.md, Freenet).
 - Index schema changes go through a new `rusqlite_migration` step in `crates/core/src/index.rs`.

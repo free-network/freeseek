@@ -36,3 +36,4 @@ android-activity = { version = "0.6", features = ["native-activity"] }
 [dev-dependencies]
 i-slint-backend-testing = "=1.19.1"
 tempfile = "3.27.0"
+png = "0.18.1"

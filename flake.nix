@@ -33,7 +33,8 @@
               targets = [ "wasm32-unknown-unknown" ];
             })
             pkgs.pkg-config
-          ] ++ runtimeLibs pkgs;
+          ] ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.xvfb-run # scripts/screenshots.sh
+          ++ runtimeLibs pkgs;
           LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (runtimeLibs pkgs);
         };
 
