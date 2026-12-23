@@ -436,10 +436,19 @@ async fn log_events(service: Arc<Service>) {
     let (mut status, mut freenet, mut users, mut transfers) = (service.status.subscribe(), service.freenet_up.subscribe(), service.users.subscribe(), service.transfers.watch());
     let mut states: HashMap<u64, &'static str> = HashMap::new();
     let mut known_users = usize::MAX;
+    let mut freenet_up = None;
     loop {
         tokio::select! {
             r = status.changed() => { if r.is_err() { return } tracing::info!("{}", *status.borrow_and_update()); }
-            r = freenet.changed() => { if r.is_err() { return } tracing::info!(connected = *freenet.borrow_and_update(), "Freenet"); }
+            r = freenet.changed() => {
+                if r.is_err() { return }
+                // Each reconnect attempt re-sends the same value: only a change is news.
+                let up = *freenet.borrow_and_update();
+                if freenet_up != Some(up) {
+                    freenet_up = Some(up);
+                    tracing::info!(connected = up, "Freenet");
+                }
+            }
             r = users.changed() => {
                 if r.is_err() { return }
                 let n = users.borrow_and_update().len();
