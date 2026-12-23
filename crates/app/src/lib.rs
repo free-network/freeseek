@@ -6,6 +6,8 @@
 mod glue;
 #[cfg(not(target_arch = "wasm32"))]
 mod services;
+#[cfg(target_arch = "wasm32")]
+mod web;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use services::NodeSource;
@@ -36,7 +38,7 @@ mod desktop {
     impl Host for Desktop {
         fn settings(&self) -> ui::Settings {
             let c = self.0.config();
-            ui::Settings { nick: c.nick, download_dir: c.download_dir.display().to_string(), slots: c.slots as i32, freenet_url: c.freenet_url, theme: c.theme as i32 }
+            ui::Settings { nick: c.nick, download_dir: c.download_dir.display().to_string(), slots: c.slots as i32, freenet_url: c.freenet_url, theme: Some(c.theme as i32) }
         }
 
         fn save_settings(&self, s: ui::Settings) -> Result<String> {
@@ -46,7 +48,9 @@ mod desktop {
             config.download_dir = s.download_dir.into();
             config.slots = s.slots.max(1) as usize;
             config.freenet_url = s.freenet_url;
-            config.theme = [services::Theme::System, services::Theme::Light, services::Theme::Dark][s.theme.clamp(0, 2) as usize];
+            if let Some(theme) = s.theme {
+                config.theme = [services::Theme::System, services::Theme::Light, services::Theme::Dark][theme.clamp(0, 2) as usize];
+            }
             self.0.set_nick(&config.nick);
             config.save()?;
             Ok(if restart { "Saved. Upload slots and the Freenet node take effect when freeseek starts again.".into() } else { "Saved.".into() })

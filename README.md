@@ -23,7 +23,9 @@ nix develop .#android -c ./android/build.sh   # the APK
 Builds of the latest commit: the [nightly release](https://github.com/free-network/freeseek/releases/tag/nightly).
 
 On a server, `freeseekd` (or `freeseek --daemon`) shares the folders a TOML file lists
-([example](crates/daemon/freeseekd.example.toml)); SIGHUP reloads it.
+([example](crates/daemon/freeseekd.example.toml)); SIGHUP reloads it. With a `web_password` it serves
+the whole app to a browser on `127.0.0.1:7720` (`scripts/web.sh` builds that part before a release
+build of `freeseekd`).
 
 How it works, and what it doesn't do yet: [DESIGN.md](DESIGN.md), kept current with the code
 (see [AGENTS.md](AGENTS.md)).

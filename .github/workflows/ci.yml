@@ -37,6 +37,14 @@ jobs:
             target/debug/freeseek.exe
             target/debug/freeseekd
             target/debug/freeseekd.exe
+      # freeseekd's web UI: the window built for the browser, embedded by its release build.
+      - name: wasm-bindgen-cli
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@0.2.130 # the version crates/app/Cargo.toml pins
+      - name: Web UI
+        shell: bash
+        run: scripts/web.sh
       - name: Release build
         run: cargo build --release -p freeseek -p freeseekd --locked
       - name: Package the release binaries

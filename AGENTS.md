@@ -8,6 +8,9 @@
   (`--test ui` for the window, `--test freenet`): CI runs both. Tests run real rtc-nodes:
   `FREESEEK_RTC_NODE=<path>` uses a local libp2p-rtc build instead of the nightly. On NixOS build
   inside `nix develop`.
+- The window also builds for the browser (`scripts/web.sh`; check it with `cargo clippy -p freeseek
+  --lib --target wasm32-unknown-unknown`): keep `crates/app` free of anything that needs a desktop
+  outside `mod desktop`.
 - After any change to `crates/app/ui/` (or what feeds it), look at the result: follow
   `.agents/skills/screenshot-verify/SKILL.md`.
 - Never rebuild `crates/core/contract/freeseek_contract.wasm` casually: its hash is every

@@ -54,7 +54,7 @@ pub fn bind(ui: &AppWindow, send: impl Fn(Command) + Clone + 'static) {
             download_dir: ui.get_download_dir().into(),
             slots: ui.get_slots(),
             freenet_url: ui.get_freenet_url().into(),
-            theme: ui.get_theme(),
+            theme: Some(ui.get_theme()),
         }))
     });
 }
@@ -128,7 +128,9 @@ pub fn apply(ui: &AppWindow, update: Update) {
             ui.set_download_dir(s(c.download_dir));
             ui.set_slots(c.slots);
             ui.set_freenet_url(s(c.freenet_url));
-            ui.set_theme(c.theme);
+            if let Some(theme) = c.theme {
+                ui.set_theme(theme);
+            }
         }
     }
 }

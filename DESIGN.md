@@ -128,14 +128,22 @@ view logic's latest updates, live ones and commands go over it as JSON (`ToWindo
 Every browser drives the same view (one search, one browse at a time). Downloads go to
 `download_dir`. Shares and Settings edit the TOML with `toml_edit` (comments and layout kept), check
 the result before it replaces the file, and apply it as a reload does. A binary built without
-the bundle logs an error and its page says how to build it; sharing and the socket still work. Data defaults to `<data dir>/daemon`, apart from
+the bundle logs an error and its page says how to build it; sharing and the socket still work.
+
+The browser build is the same window (`crates/app`, `ui/app.slint`, `glue.rs`) compiled to wasm
+(`crates/app/src/web.rs`, `scripts/web.sh`: cargo for wasm32, then `wasm-bindgen` at the version
+the crate pins, into the gitignored `crates/app/web/dist` with `index.html`). It asks for the
+password first (a login screen in `app.slint`, shown while `locked`), talks to `/ws` on its own
+host (`wss` under https), fills the browser window and follows its size, and reconnects with the
+same password when the connection drops. The theme stays the browser's own. Build the bundle
+before `cargo build --release -p freeseekd`: the release build embeds what's there then. Data defaults to `<data dir>/daemon`, apart from
 the window's, since the file would otherwise overrule the window's shares. It only shares
 (searches, browses, uploads) and logs what happens; Windows has no SIGHUP (restart to reload).
 
 ## Releases
 
-CI (`.github/workflows/ci.yml`) builds and tests on Linux, macOS and Windows, then release builds
-of `freeseek` and `freeseekd` per OS. Each push to `trunk` that passes everything moves the
+CI (`.github/workflows/ci.yml`) builds and tests on Linux, macOS and Windows, then the web UI
+(`scripts/web.sh`) and release builds of `freeseek` and `freeseekd` (which embeds it) per OS. Each push to `trunk` that passes everything moves the
 `nightly` tag and replaces the [nightly release](https://github.com/free-network/freeseek/releases/tag/nightly)'s
 files: `freeseek[d]-{linux-x86_64,macos-aarch64,windows-x86_64[.exe]}`, the debug APK
 (`freeseek-android-debug.apk`; a release APK needs a signing key) and `SHA256SUMS`.

@@ -357,7 +357,12 @@ fn script(ui: &Weak<AppWindow>, rt: &tokio::runtime::Handle, bob: &Bob, download
     assert!(!shares.public, "Secret is for buddies");
 
     // Bob browses Alice and downloads from her: an upload in her Transfers.
-    let alice_id = wait(ui, "our peer id", |ui| ui.get_status().split("Online as ").nth(1).map(|s| s.split(' ').next().unwrap().to_owned()));
+    // Alice's id, from the directory as Bob sees it.
+    let mut users = bob.users.clone();
+    let alice_id = rt.block_on(async {
+        let users = tokio::time::timeout(SLOW, users.wait_for(|u| u.iter().any(|e| e.profile.nick == "alice"))).await.expect("bob never saw alice").unwrap();
+        freeseek_core::rtc::client::peer_of_key(&users.iter().find(|e| e.profile.nick == "alice").unwrap().key)
+    });
     let (names, ids) = rt.block_on(async {
         let mut browser = bob.peer.browse(&alice_id, None).await.unwrap();
         let top = browser.list(0, 0).await.unwrap().unwrap();

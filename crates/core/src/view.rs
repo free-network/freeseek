@@ -420,11 +420,16 @@ impl View {
         let v = self.clone();
         self.rt.spawn(async move {
             let (mut status, mut freenet, mut users) = (v.svc.status.subscribe(), v.svc.freenet_up.subscribe(), v.svc.users.subscribe());
+            let mut shown = String::new();
             loop {
                 let n = v.svc.users.borrow().len();
                 let online = if *freenet.borrow_and_update() { format!("Freenet: connected, {n} users") } else { "Freenet: not reachable (is a Freenet node running?)".into() };
-                let current = status.borrow_and_update().clone();
-                v.status(format!("{current} · {online}"));
+                let line = format!("{} · {online}", *status.borrow_and_update());
+                // Only news replaces the line: a message such as "Saved." stays until then.
+                if line != shown {
+                    v.status(line.clone());
+                    shown = line;
+                }
                 tokio::select! {
                     r = status.changed() => if r.is_err() { return },
                     r = freenet.changed() => if r.is_err() { return },

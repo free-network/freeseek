@@ -338,7 +338,7 @@ impl Host for DaemonHost {
     fn settings(&self) -> ui::Settings {
         let Ok(daemon) = self.daemon() else { return ui::Settings::default() };
         let c = daemon.config();
-        ui::Settings { nick: c.nick.clone(), download_dir: daemon.download_dir().display().to_string(), slots: c.slots as i32, freenet_url: c.freenet_url, theme: 0 }
+        ui::Settings { nick: c.nick.clone(), download_dir: daemon.download_dir().display().to_string(), slots: c.slots as i32, freenet_url: c.freenet_url, theme: None }
     }
 
     fn save_settings(&self, s: ui::Settings) -> Result<String> {

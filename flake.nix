@@ -33,6 +33,7 @@
               targets = [ "wasm32-unknown-unknown" ];
             })
             pkgs.pkg-config
+            pkgs.wasm-bindgen-cli_0_2_130 # scripts/web.sh: the version crates/app pins
           ] ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.xvfb-run # scripts/screenshots.sh
           ++ runtimeLibs pkgs;
           LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (runtimeLibs pkgs);

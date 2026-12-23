@@ -388,6 +388,12 @@ export component AppWindow inherits Window {
     changed theme => { Palette.color-scheme = [ColorScheme.unknown, ColorScheme.light, ColorScheme.dark][root.theme]; }
     callback settings-save();
 
+    // The browser build: freeseekd's password, before anything else shows.
+    in property <bool> locked;
+    in property <string> lock-error;
+    in property <bool> unlocking;
+    callback unlock(string);
+
     // 0 Search, 1 Browse, 2 Transfers, 3 Users, 4 Rooms, 5 Shares, 6 Settings
     in-out property <int> tab: 0;
     property <bool> compact: root.width < 820px;
@@ -881,6 +887,44 @@ export component AppWindow inherits Window {
                     padding-left: 16px;
                     padding-right: 16px;
                     Muted { text: root.status; vertical-alignment: center; }
+                }
+            }
+        }
+    }
+
+    if root.locked: Rectangle {
+        background: Theme.bg;
+        TouchArea { } // nothing underneath takes clicks
+        Card {
+            width: min(420px, root.width - 32px);
+            height: self.preferred-height;
+            VerticalLayout {
+                padding: 28px;
+                spacing: 14px;
+                HorizontalLayout {
+                    spacing: 12px;
+                    alignment: start;
+                    Rectangle {
+                        width: 44px;
+                        height: 44px;
+                        border-radius: 13px;
+                        background: Theme.accent;
+                        Icon { source: @image-url("icons/logo.svg"); size: 28px; color: Theme.on-accent; }
+                    }
+                    Heading { text: "freeseek"; font-size: 26px; vertical-alignment: center; }
+                }
+                Text { text: "This freeseekd asks for its web password."; color: Theme.text2; font-size: 14px; wrap: word-wrap; }
+                password-edit := LineEdit {
+                    input-type: password;
+                    placeholder-text: "password";
+                    enabled: !root.unlocking;
+                    init => { self.focus(); }
+                    accepted(text) => { root.unlock(text); }
+                }
+                if root.lock-error != "": Text { text: root.lock-error; color: Theme.accent2; font-size: 13px; wrap: word-wrap; }
+                HorizontalLayout {
+                    alignment: end;
+                    Btn { text: root.unlocking ? "Logging in…" : "Log in"; icon: @image-url("icons/check.svg"); primary: true; enabled: !root.unlocking; clicked => { root.unlock(password-edit.text); } }
                 }
             }
         }

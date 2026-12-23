@@ -122,8 +122,9 @@ pub struct Settings {
     pub download_dir: String,
     pub slots: i32,
     pub freenet_url: String,
-    /// 0 follow the system, 1 light, 2 dark: the window's own (the daemon keeps none).
-    pub theme: i32,
+    /// 0 follow the system, 1 light, 2 dark; None: the window keeps its own (the daemon stores
+    /// none).
+    pub theme: Option<i32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

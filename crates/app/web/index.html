@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>freeseek</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+  html, body { margin: 0; height: 100%; background: #111418; overflow: hidden; }
+  @media (prefers-color-scheme: light) { html, body { background: #F4F6F9; } }
+  canvas { display: block; width: 100vw; height: 100vh; outline: none; }
+</style>
+</head>
+<body>
+<!-- Slint draws the whole window into this canvas. -->
+<canvas id="canvas"></canvas>
+<script type="module">
+  import init from "./freeseek.js";
+  // Keys go to the canvas from the start: the password field already has focus inside it.
+  init().finally(() => document.getElementById("canvas").focus());
+</script>
+</body>
+</html>
