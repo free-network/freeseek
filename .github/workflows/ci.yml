@@ -37,6 +37,23 @@ jobs:
             target/debug/freeseek.exe
             target/debug/freeseekd
             target/debug/freeseekd.exe
+      - name: Release build
+        run: cargo build --release -p freeseek -p freeseekd --locked
+      - name: Package the release binaries
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Linux) t=linux-x86_64 e= ;;
+            macOS) t=macos-aarch64 e= ;;
+            Windows) t=windows-x86_64 e=.exe ;;
+          esac
+          mkdir dist
+          for b in freeseek freeseekd; do cp "target/release/$b$e" "dist/$b-$t$e"; done
+      - name: Upload the release binaries
+        uses: actions/upload-artifact@v5
+        with:
+          name: release-${{ runner.os }}
+          path: dist/*
 
   # The window end to end (crates/app/tests/ui.rs) and the Freenet directory and rooms: both run a
   # private `freenet local` node, from Freenet's release (checked against its SHA256SUMS).
@@ -88,3 +105,42 @@ jobs:
         with:
           name: freeseek-debug.apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
+
+  # Rolling release: every push to the default branch that passes moves the `nightly` tag to that
+  # commit and replaces the release's files (release binaries, the debug APK, SHA256SUMS).
+  nightly:
+    needs: [test, freenet, apk]
+    if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: nightly-release
+    steps:
+      - uses: actions/checkout@v5
+      - name: Download the release binaries
+        uses: actions/download-artifact@v5
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - name: Download the APK
+        uses: actions/download-artifact@v5
+        with:
+          name: freeseek-debug.apk
+          path: apk
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A newer push may have finished first; don't move the tag back to an older commit.
+          head=$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | cut -f1)
+          if [ "$head" != "$GITHUB_SHA" ]; then echo "skipping: $GITHUB_REF_NAME is at $head"; exit 0; fi
+          mv apk/app-debug.apk dist/freeseek-android-debug.apk
+          git tag -f nightly
+          git push -f origin refs/tags/nightly
+          notes="Rolling build of $GITHUB_SHA."
+          gh release view nightly >/dev/null 2>&1 \
+            || gh release create nightly --prerelease --title Nightly --notes "$notes"
+          gh release edit nightly --prerelease --notes "$notes"
+          (cd dist && sha256sum freeseek* > SHA256SUMS)
+          gh release upload nightly dist/* --clobber

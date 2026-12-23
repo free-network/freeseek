@@ -121,6 +121,14 @@ Shares are rescanned every `rescan_minutes` (60). Data defaults to `<data dir>/d
 the window's, since the file would otherwise overrule the window's shares. It only shares
 (searches, browses, uploads) and logs what happens; Windows has no SIGHUP (restart to reload).
 
+## Releases
+
+CI (`.github/workflows/ci.yml`) builds and tests on Linux, macOS and Windows, then release builds
+of `freeseek` and `freeseekd` per OS. Each push to `trunk` that passes everything moves the
+`nightly` tag and replaces the [nightly release](https://github.com/free-network/freeseek/releases/tag/nightly)'s
+files: `freeseek[d]-{linux-x86_64,macos-aarch64,windows-x86_64[.exe]}`, the debug APK
+(`freeseek-android-debug.apk`; a release APK needs a signing key) and `SHA256SUMS`.
+
 ## Limits (deliberate, for now)
 
 - The directory can be flooded with Sybil entries for a week; proof-of-work per entry or

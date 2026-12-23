@@ -20,6 +20,8 @@ nix develop                         # NixOS: Slint's libraries and the toolchain
 nix develop .#android -c ./android/build.sh   # the APK
 ```
 
+Builds of the latest commit: the [nightly release](https://github.com/free-network/freeseek/releases/tag/nightly).
+
 On a server, `freeseekd` (or `freeseek --daemon`) shares the folders a TOML file lists
 ([example](crates/daemon/freeseekd.example.toml)); SIGHUP reloads it.
 
