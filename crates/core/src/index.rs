@@ -372,10 +372,8 @@ fn file_info(r: &rusqlite::Row<'_>) -> rusqlite::Result<FileInfo> {
 /// A page from rows fetched with one more than `limit`: that extra one says there is a next page.
 fn page(dir: u64, path: String, mut dirs: Vec<DirInfo>, mut files: Vec<FileInfo>, offset: u32, limit: i64) -> DirPage {
     let more = (dirs.len() + files.len()) as i64 > limit;
-    if more {
-        if files.pop().is_none() {
-            dirs.pop();
-        }
+    if more && files.pop().is_none() {
+        dirs.pop();
     }
     let next = more.then(|| offset + (dirs.len() + files.len()) as u32);
     DirPage { dir, path, dirs, files, next }

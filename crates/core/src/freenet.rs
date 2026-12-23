@@ -306,8 +306,8 @@ pub async fn run_directory(freenet: Freenet, rtc: Rtc, mut me: watch::Receiver<M
         let params = Params::directory(week);
         let current = me.borrow_and_update().clone();
                 let entry = signed_entry(&rtc, &current).await?;
-        let mut states = freenet.watch(params.clone(), Directory::encode_delta(&[entry.clone()]));
-        freenet.update(params.clone(), Directory::encode_delta(&[entry.clone()]));
+        let mut states = freenet.watch(params.clone(), Directory::encode_delta(std::slice::from_ref(&entry)));
+        freenet.update(params.clone(), Directory::encode_delta(std::slice::from_ref(&entry)));
         let mut directory = Directory::default();
         directory.merge([entry]);
         let mut hint = rtc.hint();
@@ -317,7 +317,7 @@ pub async fn run_directory(freenet: Freenet, rtc: Rtc, mut me: watch::Receiver<M
         let publish = |directory: &Directory| {
             let cutoff = now().saturating_sub(STALE_AFTER_SECS);
             let mut fresh: Vec<Entry> = directory.items().filter(|e| e.profile.seen >= cutoff).cloned().collect();
-            fresh.sort_by(|a, b| b.profile.seen.cmp(&a.profile.seen));
+            fresh.sort_by_key(|e| std::cmp::Reverse(e.profile.seen));
             users.send_replace(fresh);
         };
         publish(&directory);
@@ -353,7 +353,7 @@ pub async fn run_directory(freenet: Freenet, rtc: Rtc, mut me: watch::Receiver<M
                 let current = me.borrow_and_update().clone();
                 let entry = signed_entry(&rtc, &current).await?;
                 hint.borrow_and_update();
-                freenet.update(params.clone(), Directory::encode_delta(&[entry.clone()]));
+                freenet.update(params.clone(), Directory::encode_delta(std::slice::from_ref(&entry)));
                 directory.merge([entry]);
                 publish(&directory);
             }
@@ -424,7 +424,7 @@ impl Rooms {
             return Err(anyhow!("a message is 1 to {} characters", freeseek_types::room::MAX_TEXT));
         }
         let params = Params::room(room, freeseek_types::day(ts / 1000));
-        self.freenet.update(params, Room::encode_delta(&[message.clone()]));
+        self.freenet.update(params, Room::encode_delta(std::slice::from_ref(&message)));
         if let Some(tx) = self.joined.lock().expect("lock").get(room) {
             tx.send_modify(|messages| {
                 messages.push(message);

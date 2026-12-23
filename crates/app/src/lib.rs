@@ -165,7 +165,7 @@ impl App {
         let rows: Vec<Vec<String>> = list
             .iter()
             .map(|t| {
-                let percent = if t.size == 0 { 100 } else { t.done * 100 / t.size };
+                let percent = (t.done * 100).checked_div(t.size).unwrap_or(100);
                 let state = match &t.state {
                     State::Connecting => "connecting".into(),
                     State::Queued(n) => format!("queued (#{})", n + 1),
@@ -494,10 +494,10 @@ fn wire(app: &Arc<App>, ui: &AppWindow) {
     ui.on_share_remove(move |row| {
         let app = a.clone();
         a.rt.spawn_blocking(move || {
-            if let Some(root) = app.svc.index.roots().unwrap_or_default().get(row as usize) {
-                if let Err(e) = app.svc.index.remove_root(root.id) {
-                    app.status(format!("Removing the share failed: {e}"));
-                }
+            if let Some(root) = app.svc.index.roots().unwrap_or_default().get(row as usize)
+                && let Err(e) = app.svc.index.remove_root(root.id)
+            {
+                app.status(format!("Removing the share failed: {e}"));
             }
             app.svc.update_totals();
             app.show_shares(None);

@@ -84,7 +84,7 @@ mod tests {
         assert!(y.merge([entry(&b, "bob", 5), entry(&a, "alice2", 2)]));
         assert!(x.merge([entry(&a, "alice2", 2)]));
         assert!(!x.merge([entry(&a, "alice", 1)]), "older loses");
-        assert!(y.merge([entry(&a, "alice", 1)]) == false);
+        assert!(!y.merge([entry(&a, "alice", 1)]));
         assert_eq!(x.encode(), y.encode(), "same items, same state");
         assert_eq!(Directory::decode(&x.encode()).unwrap(), x);
 
