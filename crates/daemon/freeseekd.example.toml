@@ -1,0 +1,20 @@
+# freeseekd's config. This file is the truth: on start and on reload (SIGHUP) the shares become
+# exactly the [[share]]s below, and nick and buddies follow it. Relative paths are from this
+# file's folder.
+
+nick = "my-box"
+# slots = 3                 # uploads at once
+# freenet_url = "ws://127.0.0.1:7509/v1/contract/command?encodingProtocol=native"
+# buddies = ["12D3Koo..."]   # peer ids that see the buddies-only shares
+# data_dir = "/var/lib/freeseek"   # index and rtc-node state; default: the user's data dir + /daemon
+# rescan_minutes = 60       # 0: only on start and reload
+# reports = false           # lag and crash reports to the libp2p-rtc project
+
+[[share]]
+name = "Music"              # what peers see
+path = "/srv/music"         # shared with everything below it
+
+[[share]]
+name = "Private"
+path = "/srv/private"
+public = false              # buddies only

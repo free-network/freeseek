@@ -35,6 +35,8 @@ jobs:
           path: |
             target/debug/freeseek
             target/debug/freeseek.exe
+            target/debug/freeseekd
+            target/debug/freeseekd.exe
 
   # The window end to end (crates/app/tests/ui.rs) and the Freenet directory and rooms: both run a
   # private `freenet local` node, from Freenet's release (checked against its SHA256SUMS).

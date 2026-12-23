@@ -13,11 +13,15 @@ on phones), or another one set in Settings.
 
 ```sh
 cargo run --release -p freeseek     # the app
+cargo run --release -p freeseekd -- --config my.toml   # headless: shares what my.toml names
 cargo test --workspace              # tests (fetch rtc-node from the nightly release)
 cargo test -p freeseek --test ui -- --ignored   # the window end to end (needs `freenet`)
 nix develop                         # NixOS: Slint's libraries and the toolchain
 nix develop .#android -c ./android/build.sh   # the APK
 ```
+
+On a server, `freeseekd` (or `freeseek --daemon`) shares the folders a TOML file lists
+([example](crates/daemon/freeseekd.example.toml)); SIGHUP reloads it.
 
 How it works, and what it doesn't do yet: [DESIGN.md](DESIGN.md), kept current with the code
 (see [AGENTS.md](AGENTS.md)).

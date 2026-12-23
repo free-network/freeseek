@@ -1,22 +1,13 @@
-//! Everything behind the window: settings, the share index, rtc-node, the peer protocols and
-//! Freenet. Started once; rtc-node sessions are re-established when the node restarts.
+//! The window's settings (settings.json) and its [`Service`] (freeseek-core).
 
-use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, RwLock};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
-use freeseek_core::freenet::{self, Freenet, Me, Rooms};
-use freeseek_core::index::{Access, Index};
-use freeseek_core::peer::{Peer, Settings};
-use freeseek_core::rtc::client::Auth;
-use freeseek_core::rtc::supervisor::{Options, Supervisor};
-use freeseek_core::rtc::Rtc;
-use freeseek_core::transfer::Transfers;
-use freeseek_types::directory::Entry;
+use freeseek_core::freenet;
+use freeseek_core::index::Index;
+use freeseek_core::service::{RunOptions, Service};
 use serde::{Deserialize, Serialize};
-use tokio::sync::watch;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -58,15 +49,7 @@ impl Default for Config {
     }
 }
 
-/// Where rtc-node comes from.
-pub enum NodeSource {
-    /// Download the nightly and run it as a child process (desktops), with these extra flags
-    /// (tests: loopback only).
-    Spawn(Vec<String>),
-    /// One that runs already, at this `/v3` URL, in a state dir we can read (Android's
-    /// `NodeService`).
-    Url(String),
-}
+pub use freeseek_core::service::NodeSource;
 
 /// `NodeService` runs rtc-node with this `ws-listen` (not 7700: libp2p-rtc's own app uses that).
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
@@ -122,19 +105,17 @@ impl Config {
     }
 }
 
-/// The app's state, shared by the window's callbacks.
+/// The app's state, shared by the window's callbacks: its settings and the running service.
 pub struct Services {
     pub config: Mutex<Config>,
-    pub index: Arc<Index>,
-    pub transfers: Arc<Transfers>,
-    pub settings: Arc<Settings>,
-    /// The current peer, once rtc-node is up (replaced when its session is re-established).
-    pub peer: watch::Sender<Option<Arc<Peer>>>,
-    pub users: watch::Sender<Vec<Entry>>,
-    pub rooms: watch::Sender<Option<Rooms>>,
-    pub me: watch::Sender<Me>,
-    pub status: watch::Sender<String>,
-    pub freenet_up: watch::Sender<bool>,
+    service: Arc<Service>,
+}
+
+impl std::ops::Deref for Services {
+    type Target = Service;
+    fn deref(&self) -> &Service {
+        &self.service
+    }
 }
 
 impl Services {
@@ -143,99 +124,17 @@ impl Services {
         let p = paths();
         std::fs::create_dir_all(&p.data)?;
         let index = Arc::new(Index::open(&p.data.join("index.db")).context("opening the share index")?);
-        let (files, bytes) = index.totals(Access::PUBLIC)?;
-        let settings = Arc::new(Settings { nick: RwLock::new(config.nick.clone()), buddies: RwLock::new(config.buddies.iter().cloned().collect::<HashSet<_>>()) });
-        Ok(Arc::new(Services {
-            me: watch::channel(Me { nick: config.nick.clone(), files, bytes }).0,
-            config: Mutex::new(config),
-            index,
-            transfers: Arc::new(Transfers::default()),
-            settings,
-            peer: watch::channel(None).0,
-            users: watch::channel(Vec::new()).0,
-            rooms: watch::channel(None).0,
-            status: watch::channel("Starting…".into()).0,
-            freenet_up: watch::channel(false).0,
-        }))
-    }
-
-    pub fn peer(&self) -> Option<Arc<Peer>> {
-        self.peer.borrow().clone()
+        let service = Service::new(index, &config.nick, config.buddies.iter().cloned())?;
+        Ok(Arc::new(Services { config: Mutex::new(config), service }))
     }
 
     pub fn config(&self) -> Config {
         self.config.lock().expect("lock").clone()
     }
 
-    /// Refreshes what our directory entry says about our shares.
-    pub fn update_totals(&self) {
-        if let Ok((files, bytes)) = self.index.totals(Access::PUBLIC) {
-            self.me.send_modify(|me| (me.files, me.bytes) = (files, bytes));
-        }
-    }
-
-    /// Starts rtc-node and keeps a session with it, the peer protocols on top, and Freenet.
     pub async fn run(self: Arc<Self>, node: NodeSource) -> Result<()> {
-        let p = paths();
         let config = self.config();
-        // Held for as long as we run: dropping it stops the node.
-        let (_supervisor, url) = match node {
-            NodeSource::Spawn(extra_args) => {
-                self.status.send_replace("Getting rtc-node from the libp2p-rtc nightly release…".into());
-                let transfers = self.transfers.clone();
-                let supervisor = Supervisor::start(Options {
-                    bin_dir: p.data.join("rtc-node"),
-                    state_dir: p.data.join("rtc-node").join("state"),
-                    reports: config.reports,
-                    idle: Arc::new(move || transfers.idle()),
-                    binary: std::env::var_os("FREESEEK_RTC_NODE").map(Into::into),
-                    extra_args,
-                })
-                .await
-                .context("starting rtc-node")?;
-                let url = supervisor.url();
-                (Some(supervisor), url)
-            }
-            NodeSource::Url(url) => (None, url),
-        };
-
-        let freenet = Freenet::start(config.freenet_url.clone());
-        let mut up = freenet.connected();
-        let me = self.clone();
-        tokio::spawn(async move {
-            loop {
-                me.freenet_up.send_replace(*up.borrow_and_update());
-                if up.changed().await.is_err() {
-                    return;
-                }
-            }
-        });
-
-        loop {
-            self.status.send_replace("Connecting to rtc-node…".into());
-            let rtc = connect(&url).await;
-            let peer = Peer::start(rtc.clone(), self.index.clone(), self.settings.clone(), self.transfers.clone(), config.slots).await?;
-            self.peer.send_replace(Some(peer));
-            self.rooms.send_replace(Some(Rooms::new(freenet.clone(), rtc.clone())));
-            self.status.send_replace(format!("Online as {}", rtc.peer_id()));
-            let directory = tokio::spawn(freenet::run_directory(freenet.clone(), rtc.clone(), self.me.subscribe(), self.users.clone()));
-            rtc.closed().await;
-            directory.abort();
-            self.peer.send_replace(None);
-            self.status.send_replace("rtc-node went away; reconnecting…".into());
-            tokio::time::sleep(Duration::from_secs(1)).await;
-        }
-    }
-}
-
-async fn connect(url: &str) -> Rtc {
-    loop {
-        match Rtc::connect(url, "freeseek", Auth::Cookie, |_| {}).await {
-            Ok((rtc, _)) => return rtc,
-            Err(e) => {
-                tracing::debug!(error = %e, "rtc-node not ready yet");
-                tokio::time::sleep(Duration::from_millis(500)).await;
-            }
-        }
+        let opts = RunOptions { node, data: paths().data, reports: config.reports, freenet_url: config.freenet_url, slots: config.slots };
+        self.service.clone().run(opts).await
     }
 }

@@ -1,0 +1,12 @@
+[package]
+name = "freeseekd"
+description = "freeseek without a window: shares the folders a TOML file names"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+freeseek-core = { path = "../core" }
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }

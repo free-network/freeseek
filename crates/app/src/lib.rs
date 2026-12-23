@@ -745,9 +745,7 @@ fn wire(app: &Arc<App>, ui: &AppWindow) {
         config.slots = ui.get_slots().max(1) as usize;
         config.freenet_url = ui.get_freenet_url().to_string();
         config.theme = [services::Theme::System, services::Theme::Light, services::Theme::Dark][ui.get_theme().clamp(0, 2) as usize];
-        *a.svc.settings.nick.write().expect("lock") = config.nick.clone();
-        let nick = config.nick.clone();
-        a.svc.me.send_modify(|me| me.nick = nick);
+        a.svc.set_nick(&config.nick);
         match config.save() {
             Ok(()) if restart => a.status("Saved. Upload slots and the Freenet node take effect when freeseek starts again."),
             Ok(()) => a.status("Saved."),

@@ -21,6 +21,7 @@ crates/types     shared types: signed items, contract params, wire messages (was
 crates/contract  the Freenet contract (wasm; built artifact in crates/core/contract/)
 crates/core      index, rtc-node supervisor + client, peer protocols, transfers, Freenet client
 crates/app       Slint app (desktop binary; cdylib with android_main for Android)
+crates/daemon    freeseekd: headless, no GUI libraries (freeseek_core::daemon)
 android/         APK: NativeActivity for the Rust UI + NodeService running rtc-node
 ```
 
@@ -107,6 +108,19 @@ rebuilding it (`scripts/build-contract.sh`) moves every client to new contracts.
 On Android, Freenet comes from the [Freenet Android app](https://github.com/blue-terminal/freenet-android)'s
 node on `127.0.0.1:7509` (the default URL), as on desktops with a local node.
 
+## Daemon
+
+`freeseekd [--config <file>]` and `freeseek --daemon [--config <file>]` run
+`freeseek_core::daemon`: the same `Service` as the window (`freeseek_core::service`: index,
+rtc-node, peer protocols, Freenet directory) without one, sharing what a TOML file names
+(`crates/daemon/freeseekd.example.toml`; default `<config dir>/freeseekd.toml`). The file is the
+truth: on start and on SIGHUP the index's shares become exactly its `[[share]]`s (a moved path is
+indexed anew), nick and buddies follow it, nothing is written back; slots, freenet_url,
+data_dir and reports need a restart. A config that doesn't load on reload changes nothing.
+Shares are rescanned every `rescan_minutes` (60). Data defaults to `<data dir>/daemon`, apart from
+the window's, since the file would otherwise overrule the window's shares. It only shares
+(searches, browses, uploads) and logs what happens; Windows has no SIGHUP (restart to reload).
+
 ## Limits (deliberate, for now)
 
 - The directory can be flooded with Sybil entries for a week; proof-of-work per entry or
@@ -124,6 +138,9 @@ node on `127.0.0.1:7509` (the default URL), as on desktops with a local node.
 real nodes, and the core end-to-end test: two peers with their own rtc-nodes and indexes search,
 browse, download a file (resuming) and folders recursively through one upload slot, and see
 buddies-only shares once allowed (`crates/core/tests/e2e.rs`).
+
+- `tests/daemon.rs`: a daemon shares from its TOML to a second peer (public only), then a reload
+  swaps shares, makes the peer a buddy and renames it; a broken config changes nothing.
 
 With the `freenet` binary (CI's `freenet` job installs Freenet's release):
 - `cargo test -p freeseek-core --test freenet -- --ignored`: directory and rooms through a private
