@@ -14,12 +14,14 @@ macOS, Windows and Android. Freenet finds people; libp2p-rtc moves the data.
 | Search | signed query flooded on a libp2p-rtc app topic, results on a channel back | `crates/core/src/peer.rs` |
 | Browse, transfers | libp2p-rtc message channels | `crates/core/src/peer.rs`, `transfer.rs` |
 | The node | rtc-node from libp2p-rtc's nightly release, driven over its v3 WebSocket API | `crates/core/src/rtc/` |
-| UI | Slint; tokio runtime beside the UI thread. Sidebar + pages of typed rows (`ui/app.slint`), own widgets (`ui/widgets.slint`), SVG icons and Space Grotesk (OFL) bundled. Logo: the mesh lens, a magnifier holding three linked peers (`ui/icons/logo.svg`, window icon `app.svg`, Android `ic_launcher`/`ic_mark`). Theme (`ui/theme.slint`): blue/white/grey, dark or light from the style's palette, which follows the system (live) unless Settings forces one (`theme` in settings.json). Below 820 px wide the sidebar shows icons only and rows drop columns | `crates/app/` |
+| View logic | rows ready to show, filters and every action, as `Command`s in and `Update`s out (`freeseek_types::ui`, serde); settings and shares stored by a `Host` (the app: settings.json and the index) | `crates/core/src/view.rs` |
+| UI | Slint, drawing what the view logic says (`crates/app/src/glue.rs`: callbacks → commands, updates → properties); tokio runtime beside the UI thread. Sidebar + pages of typed rows (`ui/app.slint`), own widgets (`ui/widgets.slint`), SVG icons and Space Grotesk (OFL) bundled. Logo: the mesh lens, a magnifier holding three linked peers (`ui/icons/logo.svg`, window icon `app.svg`, Android `ic_launcher`/`ic_mark`). Theme (`ui/theme.slint`): blue/white/grey, dark or light from the style's palette, which follows the system (live) unless Settings forces one (`theme` in settings.json). Below 820 px wide the sidebar shows icons only and rows drop columns | `crates/app/` |
 
 ```
 crates/types     shared types: signed items, contract params, wire messages (wasm-safe)
 crates/contract  the Freenet contract (wasm; built artifact in crates/core/contract/)
-crates/core      index, rtc-node supervisor + client, peer protocols, transfers, Freenet client
+crates/core      index, rtc-node supervisor + client, peer protocols, transfers, Freenet client,
+                 the running service (service.rs), view logic (view.rs), the daemon (daemon.rs)
 crates/app       Slint app (desktop binary; cdylib with android_main for Android)
 crates/daemon    freeseekd: headless, no GUI libraries (freeseek_core::daemon)
 android/         APK: NativeActivity for the Rust UI + NodeService running rtc-node

@@ -7,3 +7,4 @@ pub mod peer;
 pub mod rtc;
 pub mod service;
 pub mod transfer;
+pub mod view;

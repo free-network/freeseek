@@ -7,6 +7,7 @@
 pub mod directory;
 pub mod room;
 pub mod set;
+pub mod ui;
 pub mod wire;
 
 use ed25519_dalek::{Signature, VerifyingKey};

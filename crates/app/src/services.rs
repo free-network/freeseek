@@ -128,6 +128,10 @@ impl Services {
         Ok(Arc::new(Services { config: Mutex::new(config), service }))
     }
 
+    pub fn service(&self) -> Arc<Service> {
+        self.service.clone()
+    }
+
     pub fn config(&self) -> Config {
         self.config.lock().expect("lock").clone()
     }
