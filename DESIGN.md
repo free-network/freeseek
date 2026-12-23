@@ -14,7 +14,7 @@ macOS, Windows and Android. Freenet finds people; libp2p-rtc moves the data.
 | Search | signed query flooded on a libp2p-rtc app topic, results on a channel back | `crates/core/src/peer.rs` |
 | Browse, transfers | libp2p-rtc message channels | `crates/core/src/peer.rs`, `transfer.rs` |
 | The node | rtc-node from libp2p-rtc's nightly release, driven over its v3 WebSocket API | `crates/core/src/rtc/` |
-| UI | Slint; tokio runtime beside the UI thread. Sidebar + pages of typed rows (`ui/app.slint`), own widgets (`ui/widgets.slint`), SVG icons and Space Grotesk (OFL) bundled. Theme (`ui/theme.slint`): blue/white/grey, dark or light from the style's palette, which follows the system (live) unless Settings forces one (`theme` in settings.json). Below 820 px wide the sidebar shows icons only and rows drop columns | `crates/app/` |
+| UI | Slint; tokio runtime beside the UI thread. Sidebar + pages of typed rows (`ui/app.slint`), own widgets (`ui/widgets.slint`), SVG icons and Space Grotesk (OFL) bundled. Logo: the mesh lens, a magnifier holding three linked peers (`ui/icons/logo.svg`, window icon `app.svg`, Android `ic_launcher`/`ic_mark`). Theme (`ui/theme.slint`): blue/white/grey, dark or light from the style's palette, which follows the system (live) unless Settings forces one (`theme` in settings.json). Below 820 px wide the sidebar shows icons only and rows drop columns | `crates/app/` |
 
 ```
 crates/types     shared types: signed items, contract params, wire messages (wasm-safe)

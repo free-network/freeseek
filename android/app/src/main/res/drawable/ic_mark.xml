@@ -1,4 +1,7 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-    <!-- A magnifier over a dot: find, peer to peer. -->
-    <path android:fillColor="#FFFFFFFF" android:pathData="M10,3a7,7 0,1 0,4.2 12.6l5.1,5.1 1.4,-1.4 -5.1,-5.1A7,7 0,0 0,10 3zM10,5a5,5 0,1 1,0 10a5,5 0,1 1,0 -10z M10,8.5a1.5,1.5 0,1 0,0 3a1.5,1.5 0,1 0,0 -3z" />
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="48" android:viewportHeight="48">
+    <!-- Mesh lens: a magnifier whose lens holds three linked peers. -->
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="4" android:pathData="M7,20a13,13 0,1 0,26 0a13,13 0,1 0,-26 0" />
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="5" android:strokeLineCap="round" android:pathData="M30,30L41,41" />
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2" android:strokeLineJoin="round" android:pathData="M15,16L25,15L20,25Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M12,16a3,3 0,1 0,6 0a3,3 0,1 0,-6 0M22,15a3,3 0,1 0,6 0a3,3 0,1 0,-6 0M17,25a3,3 0,1 0,6 0a3,3 0,1 0,-6 0" />
 </vector>

@@ -1,6 +1,10 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="24" android:viewportHeight="24">
-    <path android:fillColor="#FF2E5E8C" android:pathData="M0,0h24v24h-24z" />
-    <group android:scaleX="0.6" android:scaleY="0.6" android:translateX="4.8" android:translateY="4.8">
-        <path android:fillColor="#FFFFFFFF" android:pathData="M10,3a7,7 0,1 0,4.2 12.6l5.1,5.1 1.4,-1.4 -5.1,-5.1A7,7 0,0 0,10 3zM10,5a5,5 0,1 1,0 10a5,5 0,1 1,0 -10z M10,8.5a1.5,1.5 0,1 0,0 3a1.5,1.5 0,1 0,0 -3z" />
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="48" android:viewportHeight="48">
+    <path android:fillColor="#FF4C8DFF" android:pathData="M0,0h48v48h-48z" />
+    <!-- Mesh lens: a magnifier whose lens holds three linked peers. -->
+    <group android:scaleX="0.6" android:scaleY="0.6" android:translateX="9.6" android:translateY="9.6">
+        <path android:strokeColor="#FF111418" android:strokeWidth="4" android:pathData="M7,20a13,13 0,1 0,26 0a13,13 0,1 0,-26 0" />
+        <path android:strokeColor="#FF111418" android:strokeWidth="5" android:strokeLineCap="round" android:pathData="M30,30L41,41" />
+        <path android:strokeColor="#FF111418" android:strokeWidth="2" android:strokeLineJoin="round" android:pathData="M15,16L25,15L20,25Z" />
+        <path android:fillColor="#FF111418" android:pathData="M12,16a3,3 0,1 0,6 0a3,3 0,1 0,-6 0M22,15a3,3 0,1 0,6 0a3,3 0,1 0,-6 0M17,25a3,3 0,1 0,6 0a3,3 0,1 0,-6 0" />
     </group>
 </vector>

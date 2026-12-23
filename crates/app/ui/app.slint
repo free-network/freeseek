@@ -306,6 +306,7 @@ component Field inherits HorizontalLayout {
 
 export component AppWindow inherits Window {
     title: "freeseek";
+    icon: @image-url("icons/app.svg");
     preferred-width: 1180px;
     preferred-height: 760px;
     background: Theme.bg;
@@ -415,7 +416,7 @@ export component AppWindow inherits Window {
                         height: 36px;
                         border-radius: 11px;
                         background: Theme.accent;
-                        Icon { source: @image-url("icons/logo.svg"); size: 20px; color: Theme.on-accent; }
+                        Icon { source: @image-url("icons/logo.svg"); size: 24px; color: Theme.on-accent; }
                     }
                     if !root.compact: Text { text: "freeseek"; vertical-alignment: center; font-family: Theme.heading-font; font-size: 21px; color: Theme.text; }
                 }
