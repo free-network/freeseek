@@ -36,6 +36,29 @@ jobs:
             target/debug/freeseek
             target/debug/freeseek.exe
 
+  # The window end to end (crates/app/tests/ui.rs) and the Freenet directory and rooms: both run a
+  # private `freenet local` node, from Freenet's release (checked against its SHA256SUMS).
+  freenet:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Slint's Linux dependencies
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig-dev libxkbcommon-dev
+      - name: Freenet
+        run: |
+          mkdir -p "$RUNNER_TEMP/freenet" && cd "$RUNNER_TEMP/freenet"
+          base=https://github.com/freenet/freenet-core/releases/latest/download
+          curl -sSfLO "$base/freenet-x86_64-unknown-linux-musl.tar.gz"
+          curl -sSfL "$base/SHA256SUMS.txt" | grep ' freenet-x86_64-unknown-linux-musl.tar.gz$' | sha256sum -c
+          tar xzf freenet-x86_64-unknown-linux-musl.tar.gz
+          echo "FREENET_BIN=$RUNNER_TEMP/freenet/freenet" >> "$GITHUB_ENV"
+      - name: The window, end to end
+        run: cargo test -p freeseek --test ui --locked -- --ignored
+      - name: Directory and rooms
+        run: cargo test -p freeseek-core --test freenet --locked -- --ignored
+
   apk:
     runs-on: ubuntu-latest
     steps:

@@ -120,7 +120,25 @@ node on `127.0.0.1:7509` (the default URL), as on desktops with a local node.
 ## Testing
 
 `cargo test --workspace` runs unit tests, the index at 100 000 files, the rtc-node client against
-real nodes, and the end-to-end test: two peers with their own rtc-nodes and indexes search,
+real nodes, and the core end-to-end test: two peers with their own rtc-nodes and indexes search,
 browse, download a file (resuming) and folders recursively through one upload slot, and see
-buddies-only shares once allowed (`crates/core/tests/e2e.rs`). With the `freenet` binary:
-`cargo test --test freenet -- --ignored` (directory and rooms through a local Freenet node).
+buddies-only shares once allowed (`crates/core/tests/e2e.rs`).
+
+With the `freenet` binary (CI's `freenet` job installs Freenet's release):
+- `cargo test -p freeseek-core --test freenet -- --ignored`: directory and rooms through a private
+  `freenet local` node.
+- `cargo test -p freeseek --test ui -- --ignored`: **the window end to end**. The real app
+  (`freeseek::start`: services, rtc-node, Freenet client) runs on Slint's headless testing backend
+  against a second peer built from freeseek-core and a private Freenet node. A script thread drives
+  it like a user: it types into fields (by element id) and clicks tabs and buttons (by
+  accessible role and label) through `i-slint-backend-testing`, and reads the tables' models. It
+  covers Users (the peer from the directory), Browse (shares, folders, paging 1 200 files with
+  More, Up), Search, downloading a file and a whole folder (bytes checked on disk), Transfers
+  (done, Clear finished), Shares (public and buddies-only, typed in), an upload to the peer,
+  making it a buddy (it then sees the buddies-only share; saved to settings.json), Rooms both ways,
+  and a nick change reaching the peer's directory.
+
+  Debug builds compile the UI with Slint's debug info (`build.rs`), which the element search
+  needs. Each table's selected row is a window property (`search-row` and so on), so the test
+  selects rows the way a click would leave them. `NodeSource::Spawn` takes extra rtc-node
+  flags, which the test uses to keep the nodes on loopback.

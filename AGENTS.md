@@ -1,8 +1,13 @@
 # freeseek: notes for agents
 
-- Read DESIGN.md first and keep it current with what you change.
-- `cargo test --workspace` must pass. Tests run real rtc-nodes: `FREESEEK_RTC_NODE=<path>` uses a
-  local libp2p-rtc build instead of the nightly. On NixOS build inside `nix develop`.
+- **DESIGN.md is the design of record. Read it before changing anything, and update it in the
+  same commit as any change to behaviour, protocols, architecture, limits, dependencies on
+  libp2p-rtc or Freenet, or tests.** A change that leaves DESIGN.md describing something else
+  is unfinished. Reviews check this. Keep it short: what exists and why, not a changelog.
+- `cargo test --workspace` must pass, and with the `freenet` binary the ignored tests too
+  (`--test ui` for the window, `--test freenet`): CI runs both. Tests run real rtc-nodes:
+  `FREESEEK_RTC_NODE=<path>` uses a local libp2p-rtc build instead of the nightly. On NixOS build
+  inside `nix develop`.
 - Never rebuild `crates/core/contract/freeseek_contract.wasm` casually: its hash is every
   contract's key (DESIGN.md, Freenet).
 - Index schema changes go through a new `rusqlite_migration` step in `crates/core/src/index.rs`.

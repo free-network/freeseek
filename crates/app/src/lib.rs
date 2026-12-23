@@ -582,6 +582,20 @@ fn watch(app: &Arc<App>) {
 /// Runs freeseek until its window closes. `data`: where its state lives, if not the platform's
 /// usual place.
 pub fn run(node: NodeSource, data: Option<std::path::PathBuf>) -> anyhow::Result<()> {
+    let running = start(node, data)?;
+    running.ui.run()?;
+    Ok(())
+}
+
+/// freeseek, started but not yet shown: its window, and the runtime behind it (dropping it stops
+/// everything). For running the window under another event loop, as the UI tests do.
+pub struct Running {
+    pub ui: AppWindow,
+    _rt: tokio::runtime::Runtime,
+}
+
+/// Sets freeseek up: services, the window and its wiring, and starts the background work.
+pub fn start(node: NodeSource, data: Option<std::path::PathBuf>) -> anyhow::Result<Running> {
     if let Some(data) = data {
         services::set_data_dir(data);
     }
@@ -606,8 +620,7 @@ pub fn run(node: NodeSource, data: Option<std::path::PathBuf>) -> anyhow::Result
             a.status(format!("freeseek stopped: {e:#}"));
         }
     });
-    ui.run()?;
-    Ok(())
+    Ok(Running { ui, _rt: rt })
 }
 
 /// Android: the activity (`MainActivity`, a NativeActivity) has started `NodeService`, which runs

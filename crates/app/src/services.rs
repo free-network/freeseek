@@ -48,8 +48,9 @@ impl Default for Config {
 
 /// Where rtc-node comes from.
 pub enum NodeSource {
-    /// Download the nightly and run it as a child process (desktops).
-    Spawn,
+    /// Download the nightly and run it as a child process (desktops), with these extra flags
+    /// (tests: loopback only).
+    Spawn(Vec<String>),
     /// One that runs already, at this `/v3` URL, in a state dir we can read (Android's
     /// `NodeService`).
     Url(String),
@@ -167,7 +168,7 @@ impl Services {
         let config = self.config();
         // Held for as long as we run: dropping it stops the node.
         let (_supervisor, url) = match node {
-            NodeSource::Spawn => {
+            NodeSource::Spawn(extra_args) => {
                 self.status.send_replace("Getting rtc-node from the libp2p-rtc nightly release…".into());
                 let transfers = self.transfers.clone();
                 let supervisor = Supervisor::start(Options {
@@ -176,7 +177,7 @@ impl Services {
                     reports: config.reports,
                     idle: Arc::new(move || transfers.idle()),
                     binary: std::env::var_os("FREESEEK_RTC_NODE").map(Into::into),
-                    extra_args: Vec::new(),
+                    extra_args,
                 })
                 .await
                 .context("starting rtc-node")?;

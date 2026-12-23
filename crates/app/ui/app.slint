@@ -58,6 +58,12 @@ export component AppWindow inherits Window {
     callback settings-save();
 
     in-out property <int> tab: 0;
+    // Each table's selected row (-1: none).
+    in-out property <int> search-row: -1;
+    in-out property <int> browse-row: -1;
+    in-out property <int> transfer-row: -1;
+    in-out property <int> user-row: -1;
+    in-out property <int> share-row: -1;
 
     VerticalBox {
         TabWidget {
@@ -74,6 +80,7 @@ export component AppWindow inherits Window {
                     }
                     Text { text: root.search-info; }
                     search-table := StandardTableView {
+                        current-row <=> root.search-row;
                         columns: [{ title: "User" }, { title: "Folder" }, { title: "File" }, { title: "Size" }, { title: "Free slots" }];
                         rows: root.search-rows;
                     }
@@ -93,6 +100,7 @@ export component AppWindow inherits Window {
                         Text { text: root.browse-path == "" ? "/" : root.browse-path; vertical-alignment: center; }
                     }
                     browse-table := StandardTableView {
+                        current-row <=> root.browse-row;
                         columns: [{ title: "Name" }, { title: "Size" }];
                         rows: root.browse-rows;
                     }
@@ -107,6 +115,7 @@ export component AppWindow inherits Window {
                 title: "Transfers";
                 VerticalBox {
                     transfer-table := StandardTableView {
+                        current-row <=> root.transfer-row;
                         columns: [{ title: "" }, { title: "User" }, { title: "File" }, { title: "Progress" }, { title: "Speed" }, { title: "State" }];
                         rows: root.transfer-rows;
                     }
@@ -121,6 +130,7 @@ export component AppWindow inherits Window {
                 title: "Users";
                 VerticalBox {
                     user-table := StandardTableView {
+                        current-row <=> root.user-row;
                         columns: [{ title: "Nick" }, { title: "Files" }, { title: "Shared" }, { title: "Seen" }, { title: "Buddy" }];
                         rows: root.user-rows;
                     }
@@ -156,6 +166,7 @@ export component AppWindow inherits Window {
                 VerticalBox {
                     Text { text: root.share-status; }
                     share-table := StandardTableView {
+                        current-row <=> root.share-row;
                         columns: [{ title: "Name" }, { title: "Folder" }, { title: "Who sees it" }];
                         rows: root.share-rows;
                     }
@@ -186,7 +197,7 @@ export component AppWindow inherits Window {
                 title: "Settings";
                 VerticalBox {
                     alignment: start;
-                    HorizontalBox { Text { text: "Nick"; min-width: 140px; vertical-alignment: center; } LineEdit { text <=> root.nick; } }
+                    HorizontalBox { Text { text: "Nick"; min-width: 140px; vertical-alignment: center; } nick-edit := LineEdit { text <=> root.nick; } }
                     HorizontalBox { Text { text: "Download folder"; min-width: 140px; vertical-alignment: center; } LineEdit { text <=> root.download-dir; } }
                     HorizontalBox { Text { text: "Upload slots"; min-width: 140px; vertical-alignment: center; } SpinBox { minimum: 1; maximum: 20; value <=> root.slots; } }
                     HorizontalBox { Text { text: "Freenet node"; min-width: 140px; vertical-alignment: center; } LineEdit { text <=> root.freenet-url; } }

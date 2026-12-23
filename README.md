@@ -14,8 +14,10 @@ on phones), or another one set in Settings.
 ```sh
 cargo run --release -p freeseek     # the app
 cargo test --workspace              # tests (fetch rtc-node from the nightly release)
+cargo test -p freeseek --test ui -- --ignored   # the window end to end (needs `freenet`)
 nix develop                         # NixOS: Slint's libraries and the toolchain
 nix develop .#android -c ./android/build.sh   # the APK
 ```
 
-How it works, and what it doesn't do yet: [DESIGN.md](DESIGN.md).
+How it works, and what it doesn't do yet: [DESIGN.md](DESIGN.md), kept current with the code
+(see [AGENTS.md](AGENTS.md)).
