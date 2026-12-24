@@ -66,13 +66,17 @@ impl Drop for Search {
 /// A browsing session with one peer.
 pub struct Browser {
     ch: Channel,
+    /// Whether the last answer was about a share for buddies.
+    restricted: bool,
 }
 
 impl Browser {
     async fn ask(&mut self, request: BrowseRequest) -> Result<BrowseResponse> {
         self.ch.send(&wire::encode(&request)).await?;
         let reply = self.ch.recv().await?.ok_or_else(|| anyhow!("the peer stopped answering"))?;
-        Ok(wire::decode(&reply)?)
+        let (answer, restricted) = wire::decode_listing(&reply)?;
+        self.restricted = restricted;
+        Ok(answer)
     }
 
     /// A page of a folder (0: the peer's shares); `None` if it isn't there for us.
@@ -164,24 +168,27 @@ impl Peer {
                 return;
             };
             let index = self.index.clone();
-            let answer = tokio::task::spawn_blocking(move || -> crate::index::Result<BrowseResponse> {
-                Ok(match request {
+            let answer = tokio::task::spawn_blocking(move || -> crate::index::Result<(BrowseResponse, bool)> {
+                let (BrowseRequest::List { dir, .. } | BrowseRequest::Walk { dir, .. }) = request;
+                let restricted = index.restricted(dir)?;
+                let answer = match request {
                     BrowseRequest::List { dir, offset } => index.list_dir(dir, access, offset, PAGE)?.map_or(BrowseResponse::NotFound, BrowseResponse::Page),
                     BrowseRequest::Walk { dir, offset } => {
                         index.walk(dir, access, offset, PAGE)?.map_or(BrowseResponse::NotFound, |(entries, next)| BrowseResponse::Walk { entries, next })
                     }
-                })
+                };
+                Ok((answer, restricted))
             })
             .await;
-            let answer = match answer {
+            let (answer, restricted) = match answer {
                 Ok(Ok(a)) => a,
                 Ok(Err(e)) => {
                     tracing::warn!(error = %e, "browsing the index failed");
-                    BrowseResponse::NotFound
+                    (BrowseResponse::NotFound, false)
                 }
                 Err(_) => return,
             };
-            if ch.send(&wire::encode(&answer)).await.is_err() {
+            if ch.send(&wire::encode_listing(answer, restricted)).await.is_err() {
                 return;
             }
         }
@@ -189,7 +196,7 @@ impl Peer {
 
     /// Opens a browsing session with `peer`.
     pub async fn browse(&self, peer: &str, hint: Option<&str>) -> Result<Browser> {
-        Ok(Browser { ch: self.rtc.open(peer, BROWSE, hint).await? })
+        Ok(Browser { ch: self.rtc.open(peer, BROWSE, hint).await?, restricted: false })
     }
 
     /// Floods a search; results come in on the returned [`Search`].
@@ -239,14 +246,14 @@ impl Peer {
         let (free_slots, queued) = self.uploads.load();
         let nick = self.settings.nick.read().expect("lock").clone();
         for hits in hits.chunks(PAGE as usize) {
-            ch.send(&wire::encode(&Results { query: query.id, nick: nick.clone(), hits: hits.to_vec(), free_slots, queued })).await?;
+            ch.send(&wire::encode_listing(Results { query: query.id, nick: nick.clone(), hits: hits.to_vec(), free_slots, queued }, false)).await?;
         }
         ch.close().await
     }
 
     async fn take_results(self: Arc<Self>, mut ch: Channel) {
         while let Ok(Some(message)) = ch.recv().await {
-            let Ok(results) = wire::decode::<Results>(&message) else { break };
+            let Ok((results, _)) = wire::decode_listing::<Results>(&message) else { break };
             let search = self.searches.lock().expect("lock").get(&results.query).cloned();
             match search {
                 Some(tx) => {

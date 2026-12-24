@@ -89,6 +89,7 @@ impl Service {
 
     /// Starts rtc-node and keeps a session with it, the peer protocols on top, and Freenet.
     pub async fn run(self: Arc<Self>, opts: RunOptions) -> Result<()> {
+        tokio::spawn(crate::hash::run(self.index.clone()));
         // Held for as long as we run: dropping it stops the node.
         let (_supervisor, url) = match opts.node {
             NodeSource::Spawn(extra_args) => {

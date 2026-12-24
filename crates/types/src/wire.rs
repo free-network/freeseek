@@ -10,6 +10,21 @@ pub const CHAT: &str = "/freeseek/chat/1";
 /// App topic searches are flooded on (v3 scope `topics: ["/freeseek/"]`).
 pub const SEARCH_TOPIC: &str = "/freeseek/search/1";
 
+/// What a content id points at: a raw block, or a dag-pb node (a larger file's root, or a folder).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Codec {
+    Raw,
+    DagPb,
+}
+
+/// A content id: a CIDv1 with a BLAKE3 multihash, reduced to what varies. The UnixFS profile
+/// behind it, and its text form, are in `freeseek_core::dag`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct Cid {
+    pub codec: Codec,
+    pub hash: [u8; 32],
+}
+
 /// Largest number of entries in one page or result batch.
 pub const PAGE: u32 = 500;
 
@@ -26,6 +41,10 @@ pub struct FileInfo {
     pub size: u64,
     /// Unix seconds.
     pub mtime: u64,
+    /// The content id, once the file has been hashed. Travels behind the message
+    /// ([`encode_listing`]), where peers that don't know it don't look.
+    #[serde(skip)]
+    pub cid: Option<Cid>,
 }
 
 /// One page of a folder: its subfolders, then its files, by name.
@@ -147,6 +166,66 @@ pub fn decode<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Result<T, postcard::Er
     postcard::from_bytes(bytes)
 }
 
+/// Encodes `value` with `extra` behind it. Decoding a postcard message ignores what follows it, so
+/// peers from before `extra` still read `value`: how messages grow without a new protocol.
+pub fn encode_with<T: Serialize, E: Serialize>(value: &T, extra: &E) -> Vec<u8> {
+    let mut bytes = encode(value);
+    bytes.extend(encode(extra));
+    bytes
+}
+
+/// Decodes what [`encode_with`] made; `None` for the extra if the sender knew of none.
+pub fn decode_with<'a, T: Deserialize<'a>, E: Deserialize<'a>>(bytes: &'a [u8]) -> Result<(T, Option<E>), postcard::Error> {
+    let (value, rest) = postcard::take_from_bytes(bytes)?;
+    Ok((value, if rest.is_empty() { None } else { Some(postcard::from_bytes(rest)?) }))
+}
+
+/// What listings carry behind them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListingExtra {
+    /// The files' content ids, in order.
+    pub cids: Vec<Option<Cid>>,
+    /// Only the sharer's buddies see this.
+    pub restricted: bool,
+}
+
+/// A message that lists files.
+pub trait Listing {
+    fn files_mut(&mut self) -> Vec<&mut FileInfo>;
+}
+
+impl Listing for BrowseResponse {
+    fn files_mut(&mut self) -> Vec<&mut FileInfo> {
+        match self {
+            BrowseResponse::Page(page) => page.files.iter_mut().collect(),
+            BrowseResponse::Walk { entries, .. } => entries.iter_mut().map(|e| &mut e.file).collect(),
+            BrowseResponse::NotFound => Vec::new(),
+        }
+    }
+}
+
+impl Listing for Results {
+    fn files_mut(&mut self) -> Vec<&mut FileInfo> {
+        self.hits.iter_mut().map(|h| &mut h.file).collect()
+    }
+}
+
+/// Encodes a listing with its files' content ids behind it.
+pub fn encode_listing<T: Listing + Serialize>(mut listing: T, restricted: bool) -> Vec<u8> {
+    let cids = listing.files_mut().iter().map(|f| f.cid).collect();
+    encode_with(&listing, &ListingExtra { cids, restricted })
+}
+
+/// Decodes a listing, its files' content ids in place; and whether only buddies see it.
+pub fn decode_listing<T: Listing + for<'a> Deserialize<'a>>(bytes: &[u8]) -> Result<(T, bool), postcard::Error> {
+    let (mut listing, extra): (T, Option<ListingExtra>) = decode_with(bytes)?;
+    let extra = extra.unwrap_or_default();
+    for (file, cid) in listing.files_mut().into_iter().zip(extra.cids) {
+        file.cid = cid;
+    }
+    Ok((listing, extra.restricted))
+}
+
 /// A path a peer gave for a file in a folder download, as safe components to join under the
 /// download folder: no `..`, no roots or drives, nothing empty, no separators inside a name, no
 /// names Windows can't hold. `None` if any component is unsafe.
@@ -172,6 +251,18 @@ pub fn safe_components(path: &str) -> Option<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn content_ids_travel_behind_messages_older_peers_still_read() {
+        let cid = Cid { codec: Codec::Raw, hash: [7; 32] };
+        let file = |cid| FileInfo { id: 1, name: "a".into(), size: 2, mtime: 3, cid };
+        let walk = |cid| BrowseResponse::Walk { entries: vec![WalkEntry { path: "x/a".into(), file: file(cid) }], next: Some(9) };
+        let bytes = encode_listing(walk(Some(cid)), true);
+        assert_eq!(decode_listing::<BrowseResponse>(&bytes).unwrap(), (walk(Some(cid)), true));
+        // A peer that doesn't know the extra reads the message as before, and we read its.
+        assert_eq!(decode::<BrowseResponse>(&bytes).unwrap(), walk(None));
+        assert_eq!(decode_listing::<BrowseResponse>(&encode(&walk(None))).unwrap(), (walk(None), false));
+    }
 
     #[test]
     fn unsafe_paths_are_refused() {

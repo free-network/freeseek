@@ -11,11 +11,15 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use freeseek_types::wire::{DirInfo, DirPage, FileInfo, Hit, WalkEntry, PAGE};
-use rusqlite::{params, Connection, OptionalExtension};
+use freeseek_types::wire::{Cid, Codec, DirInfo, DirPage, FileInfo, Hit, WalkEntry, PAGE};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use rusqlite_migration::{Migrations, M};
+use tokio::sync::watch;
 
-const MIGRATIONS: &[M<'_>] = &[M::up(
+use crate::dag::Dag;
+
+const MIGRATIONS: &[M<'_>] = &[
+    M::up(
     "CREATE TABLE roots (
         id INTEGER PRIMARY KEY,
         name TEXT NOT NULL UNIQUE,
@@ -46,7 +50,16 @@ const MIGRATIONS: &[M<'_>] = &[M::up(
     CREATE TRIGGER files_gone AFTER DELETE ON files BEGIN
         DELETE FROM files_fts WHERE rowid = old.id;
     END;",
-)];
+    ),
+    // Content ids (`crate::dag`): a codec byte and the root's hash. `dags` keeps the leaf hashes
+    // of files of more than one block.
+    M::up(
+        "ALTER TABLE files ADD COLUMN cid BLOB;
+    CREATE INDEX files_by_cid ON files(cid) WHERE cid IS NOT NULL;
+    CREATE INDEX files_unhashed ON files(id) WHERE cid IS NULL;
+    CREATE TABLE dags (cid BLOB PRIMARY KEY, leaves BLOB NOT NULL);",
+    ),
+];
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -96,8 +109,44 @@ pub struct ScanStats {
 pub struct Index {
     path: PathBuf,
     db: Mutex<Connection>,
+    /// Ticks after every scan: there may be files to hash.
+    pub(crate) scanned: watch::Sender<u64>,
+    /// Files still to hash.
+    unhashed: watch::Sender<u64>,
 }
 
+/// A file to hash, and the size and mtime (seconds) it was indexed with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unhashed {
+    pub id: i64,
+    pub path: PathBuf,
+    pub size: u64,
+    pub mtime: u64,
+}
+
+/// Who has a file we can serve by its content id, on our side.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Held {
+    pub path: PathBuf,
+    pub size: u64,
+    pub mtime: u64,
+    /// Only in shares for buddies: whoever gets it mustn't pass it on.
+    pub restricted: bool,
+}
+
+/// A [`Cid`] as the index stores it.
+fn cid_blob(cid: &Cid) -> [u8; 33] {
+    let mut blob = [0; 33];
+    blob[0] = cid.codec as u8;
+    blob[1..].copy_from_slice(&cid.hash);
+    blob
+}
+
+fn blob_cid(blob: &[u8]) -> Option<Cid> {
+    let (codec, hash) = blob.split_first()?;
+    let codec = if *codec == Codec::Raw as u8 { Codec::Raw } else { Codec::DagPb };
+    Some(Cid { codec, hash: hash.try_into().ok()? })
+}
 fn open(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path)?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
@@ -107,11 +156,23 @@ fn open(path: &Path) -> Result<Connection> {
     Ok(conn)
 }
 
+fn store_dag(tx: &Connection, dag: &Dag) -> Result<()> {
+    if dag.root.codec == Codec::DagPb {
+        tx.prepare_cached("INSERT OR IGNORE INTO dags (cid, leaves) VALUES (?1, ?2)")?.execute(params![cid_blob(&dag.root), dag.leaves.as_flattened()])?;
+    }
+    Ok(())
+}
+
+/// Whether the file at `path` is a regular file with this size and mtime (seconds).
+pub fn unchanged(path: &Path, size: u64, mtime: u64) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() == size && mtime_secs(&m) as u64 == mtime)
+}
+
 fn now_millis() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
 
-fn mtime_secs(meta: &std::fs::Metadata) -> i64 {
+pub(crate) fn mtime_secs(meta: &std::fs::Metadata) -> i64 {
     meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64)
 }
 
@@ -132,7 +193,90 @@ impl Index {
     pub fn open(path: &Path) -> Result<Index> {
         let mut conn = open(path)?;
         Migrations::from_slice(MIGRATIONS).to_latest(&mut conn)?;
-        Ok(Index { path: path.to_owned(), db: Mutex::new(conn) })
+        let index = Index { path: path.to_owned(), db: Mutex::new(conn), scanned: watch::channel(0).0, unhashed: watch::channel(0).0 };
+        index.count_unhashed()?;
+        Ok(index)
+    }
+
+    fn count_unhashed(&self) -> Result<()> {
+        let n: i64 = self.db().query_row("SELECT count(*) FROM files WHERE cid IS NULL", [], |r| r.get(0))?;
+        self.unhashed.send_replace(n as u64);
+        Ok(())
+    }
+
+    /// How many files still wait to be hashed.
+    pub fn unhashed(&self) -> watch::Receiver<u64> {
+        self.unhashed.subscribe()
+    }
+
+    /// Up to `limit` files without a content id, by id from after `after`.
+    pub fn to_hash(&self, after: i64, limit: u32) -> Result<Vec<Unhashed>> {
+        let rows: Vec<(i64, i64, i64)> = {
+            let db = self.db();
+            let mut stmt = db.prepare_cached("SELECT id, size, mtime FROM files WHERE cid IS NULL AND id > ?1 ORDER BY id LIMIT ?2")?;
+            stmt.query_map(params![after, limit], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?
+        };
+        // A file that's gone keeps its id here (with no path), so the caller gets past it.
+        rows.into_iter()
+            .map(|(id, size, mtime)| {
+                let path = self.resolve(id as u64, Access::ALL)?.map(|(path, _, _)| path).unwrap_or_default();
+                Ok(Unhashed { id, path, size: size as u64, mtime: mtime as u64 })
+            })
+            .collect()
+    }
+
+    /// Stores what hashing found, for files still as they were when it started. On a connection of
+    /// its own: a scan in progress makes this wait, not browsing.
+    pub fn store_hashes(&self, hashed: &[(Unhashed, Dag)]) -> Result<()> {
+        let mut conn = open(&self.path)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for (file, dag) in hashed {
+            let set = tx
+                .prepare_cached("UPDATE files SET cid = ?2 WHERE id = ?1 AND size = ?3 AND mtime = ?4")?
+                .execute(params![file.id, cid_blob(&dag.root), file.size as i64, file.mtime as i64])?;
+            if set > 0 {
+                store_dag(&tx, dag)?;
+            }
+        }
+        tx.commit()?;
+        self.count_unhashed()
+    }
+
+    /// Forgets the content id of a file that turned out to hold something else; it's hashed again.
+    pub fn forget_hash(&self, cid: &Cid) -> Result<()> {
+        self.db().execute("UPDATE files SET cid = NULL WHERE cid = ?1", [cid_blob(cid)])?;
+        self.count_unhashed()?;
+        self.scanned.send_modify(|n| *n += 1);
+        Ok(())
+    }
+
+    /// The file with content `cid` that `access` may have, if it's still there unchanged.
+    pub fn held(&self, cid: &Cid, access: Access) -> Result<Option<Held>> {
+        // Public copies first: they carry no restriction.
+        let ids: Vec<(i64, bool)> = {
+            let db = self.db();
+            let mut stmt = db.prepare_cached(
+                "SELECT f.id, r.public FROM files f JOIN dirs d ON d.id = f.dir JOIN roots r ON r.id = d.root
+                 WHERE f.cid = ?1 AND (r.public OR ?2) ORDER BY r.public DESC",
+            )?;
+            stmt.query_map(params![cid_blob(cid), access.buddy], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+        };
+        for (id, public) in ids {
+            if let Some((path, size, mtime)) = self.resolve(id as u64, access)?
+                && unchanged(&path, size, mtime)
+            {
+                return Ok(Some(Held { path, size, mtime, restricted: !public }));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The leaf hashes of a file of ours, 32 bytes each.
+    pub fn leaves(&self, cid: &Cid) -> Result<Option<Vec<u8>>> {
+        if cid.codec == Codec::Raw {
+            return Ok(Some(cid.hash.to_vec()));
+        }
+        Ok(self.db().query_row("SELECT leaves FROM dags WHERE cid = ?1", [cid_blob(cid)], |r| r.get(0)).optional()?)
     }
 
     fn db(&self) -> std::sync::MutexGuard<'_, Connection> {
@@ -190,7 +334,7 @@ impl Index {
         let root = self.roots()?.into_iter().find(|r| r.id == root).ok_or(Error::UnknownRoot)?;
         let scan_id = now_millis();
         let mut conn = open(&self.path)?;
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let root_dir: i64 = tx.query_row("SELECT dir FROM roots WHERE id = ?1", [root.id], |r| r.get(0))?;
         tx.execute("UPDATE dirs SET seen = ?1 WHERE id = ?2", params![scan_id, root_dir])?;
         let mut stats = ScanStats::default();
@@ -200,8 +344,10 @@ impl Index {
                 "INSERT INTO dirs (root, parent, name, path, seen) VALUES (?1, ?2, ?3, ?4, ?5)
                  ON CONFLICT (parent, name) DO UPDATE SET seen = excluded.seen RETURNING id",
             )?;
-            let mut find_file = tx.prepare_cached("SELECT id, size, mtime FROM files WHERE dir = ?1 AND name = ?2")?;
-            let mut touch_file = tx.prepare_cached("UPDATE files SET size = ?2, mtime = ?3, seen = ?4 WHERE id = ?1")?;
+            let mut find_file = tx.prepare_cached("SELECT id FROM files WHERE dir = ?1 AND name = ?2")?;
+            let mut touch_file = tx.prepare_cached(
+                "UPDATE files SET cid = iif(size = ?2 AND mtime = ?3, cid, NULL), size = ?2, mtime = ?3, seen = ?4 WHERE id = ?1",
+            )?;
             let mut add_file = tx.prepare_cached("INSERT INTO files (dir, name, size, mtime, seen) VALUES (?1, ?2, ?3, ?4, ?5)")?;
             let mut add_fts = tx.prepare_cached("INSERT INTO files_fts (rowid, path) VALUES (?1, ?2)")?;
             let walk = jwalk::WalkDir::new(&root.path).skip_hidden(false).follow_links(false).sort(false).min_depth(1);
@@ -245,7 +391,10 @@ impl Index {
         }
         tx.execute("DELETE FROM files WHERE seen < ?1 AND dir IN (SELECT id FROM dirs WHERE root = ?2)", params![scan_id, root.id])?;
         tx.execute("DELETE FROM dirs WHERE root = ?1 AND seen < ?2", params![root.id, scan_id])?;
+        tx.execute("DELETE FROM dags WHERE NOT EXISTS (SELECT 1 FROM files WHERE files.cid = dags.cid)", [])?;
         tx.commit()?;
+        self.count_unhashed()?;
+        self.scanned.send_modify(|n| *n += 1);
         progress(stats.files);
         Ok(stats)
     }
@@ -257,6 +406,12 @@ impl Index {
             [access.buddy],
             |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64)),
         )?)
+    }
+
+    /// Whether folder `dir` is in a share for buddies.
+    pub fn restricted(&self, dir: u64) -> Result<bool> {
+        let public: Option<bool> = self.db().query_row("SELECT r.public FROM dirs d JOIN roots r ON r.id = d.root WHERE d.id = ?1", [dir as i64], |r| r.get(0)).optional()?;
+        Ok(public == Some(false))
     }
 
     /// One page of a folder: subfolders, then files, by name, from `offset`. Folder 0 lists the
@@ -285,7 +440,7 @@ impl Index {
         let room = limit + 1 - dirs.len() as i64;
         let mut files = Vec::new();
         if room > 0 {
-            let mut stmt = db.prepare_cached("SELECT id, name, size, mtime FROM files WHERE dir = ?1 ORDER BY name LIMIT ?2 OFFSET ?3")?;
+            let mut stmt = db.prepare_cached("SELECT id, name, size, mtime, cid FROM files WHERE dir = ?1 ORDER BY name LIMIT ?2 OFFSET ?3")?;
             files = stmt.query_map(params![dir as i64, room, (offset_i - subdirs).max(0)], file_info)?.collect::<rusqlite::Result<_>>()?;
         }
         Ok(Some(page(dir, path, dirs, files, offset, limit)))
@@ -296,12 +451,12 @@ impl Index {
         let Some(expr) = fts_query(query) else { return Ok(Vec::new()) };
         let db = self.db();
         let mut stmt = db.prepare_cached(
-            "SELECT f.id, f.name, f.size, f.mtime, d.id, d.path FROM files_fts
+            "SELECT f.id, f.name, f.size, f.mtime, f.cid, d.id, d.path FROM files_fts
              JOIN files f ON f.id = files_fts.rowid JOIN dirs d ON d.id = f.dir JOIN roots r ON r.id = d.root
              WHERE files_fts MATCH ?1 AND (r.public OR ?2) LIMIT ?3",
         )?;
         let hits = stmt.query_map(params![expr, access.buddy, limit.min(PAGE)], |r| {
-            Ok(Hit { file: file_info(r)?, dir: r.get::<_, i64>(4)? as u64, path: r.get(5)? })
+            Ok(Hit { file: file_info(r)?, dir: r.get::<_, i64>(5)? as u64, path: r.get(6)? })
         })?;
         Ok(hits.collect::<rusqlite::Result<_>>()?)
     }
@@ -317,14 +472,14 @@ impl Index {
         let Some(base) = base else { return Ok(None) };
         let mut stmt = db.prepare_cached(
             "WITH RECURSIVE tree(id) AS (SELECT ?1 UNION ALL SELECT d.id FROM dirs d JOIN tree t ON d.parent = t.id)
-             SELECT f.id, f.name, f.size, f.mtime, d.path FROM tree JOIN dirs d ON d.id = tree.id JOIN files f ON f.dir = d.id
+             SELECT f.id, f.name, f.size, f.mtime, f.cid, d.path FROM tree JOIN dirs d ON d.id = tree.id JOIN files f ON f.dir = d.id
              ORDER BY f.id LIMIT ?2 OFFSET ?3",
         )?;
         let strip = base.len() + 1;
         let mut entries: Vec<WalkEntry> = stmt
             .query_map(params![dir as i64, limit + 1, offset], |r| {
                 let file = file_info(r)?;
-                let dir_path: String = r.get(4)?;
+                let dir_path: String = r.get(5)?;
                 let rel = dir_path.get(strip..).map_or(file.name.clone(), |sub| format!("{sub}/{}", file.name));
                 Ok(WalkEntry { path: rel, file })
             })?
@@ -366,7 +521,8 @@ impl Index {
 }
 
 fn file_info(r: &rusqlite::Row<'_>) -> rusqlite::Result<FileInfo> {
-    Ok(FileInfo { id: r.get::<_, i64>(0)? as u64, name: r.get(1)?, size: r.get::<_, i64>(2)? as u64, mtime: r.get::<_, i64>(3)? as u64 })
+    let cid = r.get_ref(4)?.as_blob_or_null()?.and_then(blob_cid);
+    Ok(FileInfo { id: r.get::<_, i64>(0)? as u64, name: r.get(1)?, size: r.get::<_, i64>(2)? as u64, mtime: r.get::<_, i64>(3)? as u64, cid })
 }
 
 /// A page from rows fetched with one more than `limit`: that extra one says there is a next page.
@@ -474,6 +630,44 @@ mod tests {
         index.remove_root(music.id).unwrap();
         assert!(index.search("track", Access::ALL, 10).unwrap().is_empty());
         assert_eq!(index.totals(Access::ALL).unwrap(), (1, 6));
+    }
+
+    #[test]
+    fn hashed_files_are_found_by_content_until_they_change() {
+        let (tmp, index, music, private) = setup();
+        assert_eq!(*index.unhashed().borrow(), 6);
+        crate::hash::pass(&index, |_| true);
+        assert_eq!(*index.unhashed().borrow(), 0);
+        let hit = index.search("thin ice", Access::PUBLIC, 1).unwrap().remove(0);
+        let cid = hit.file.cid.expect("hashed");
+        let held = index.held(&cid, Access::PUBLIC).unwrap().unwrap();
+        assert_eq!((std::fs::read(&held.path).unwrap(), held.restricted), (b"bb".to_vec(), false));
+
+        // Buddies-only content is there for buddies, and marked so; a public copy lifts that.
+        let secret = index.search("notes", Access::ALL, 1).unwrap()[0].file.cid.unwrap();
+        assert!(index.held(&secret, Access::PUBLIC).unwrap().is_none());
+        assert!(index.held(&secret, Access::ALL).unwrap().unwrap().restricted);
+        write(&tmp.path().join("music/copy.txt"), b"secret");
+        index.scan(music.id, |_| {}).unwrap();
+        assert_eq!(index.search("thin ice", Access::PUBLIC, 1).unwrap()[0].file.cid, Some(cid), "a rescan keeps ids of unchanged files");
+        crate::hash::pass(&index, |_| true);
+        assert!(!index.held(&secret, Access::ALL).unwrap().unwrap().restricted);
+
+        // A changed file isn't served, and the next scan drops its id.
+        write(&held.path, b"changed");
+        assert!(index.held(&cid, Access::PUBLIC).unwrap().is_none());
+        index.scan(music.id, |_| {}).unwrap();
+        assert_eq!(*index.unhashed().borrow(), 1);
+
+        // Leaves go with the last file that has them.
+        write(&tmp.path().join("private/big.bin"), &vec![1; crate::dag::BLOCK + 1]);
+        index.scan(private.id, |_| {}).unwrap();
+        crate::hash::pass(&index, |_| true);
+        let big = index.search("big", Access::ALL, 1).unwrap()[0].file.cid.unwrap();
+        assert_eq!(index.leaves(&big).unwrap().unwrap().len(), 64);
+        std::fs::remove_file(tmp.path().join("private/big.bin")).unwrap();
+        index.scan(private.id, |_| {}).unwrap();
+        assert!(index.leaves(&big).unwrap().is_none());
     }
 
     #[test]

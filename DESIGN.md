@@ -11,6 +11,7 @@ macOS, Windows and Android. Freenet finds people; libp2p-rtc moves the data.
 | Who is online: nick, PeerId, libp2p-rtc hint, share totals | Freenet contract, one per week | `crates/types/src/directory.rs`, `crates/core/src/freenet.rs` |
 | Chat rooms | Freenet contract, one per room and day | `crates/types/src/room.rs` |
 | File index | local SQLite + FTS5, never published | `crates/core/src/index.rs` |
+| Content ids | IPFS UnixFS ids with BLAKE3, hashed in the background | `crates/core/src/dag.rs`, `hash.rs` |
 | Search | signed query flooded on a libp2p-rtc app topic, results on a channel back | `crates/core/src/peer.rs` |
 | Browse, transfers | libp2p-rtc message channels | `crates/core/src/peer.rs`, `transfer.rs` |
 | The node | rtc-node from libp2p-rtc's nightly release, driven over its v3 WebSocket API | `crates/core/src/rtc/` |
@@ -70,6 +71,25 @@ downloads. A download names a file by id; the uploader resolves it from its own 
 file is still a regular file inside its share (not swapped for a symlink) and unchanged, and only
 then sends it. Downloaded paths a peer names are checked component by component
 (`wire::safe_components`: no `..`, roots, drives, separators, reserved Windows names).
+
+## Content ids
+
+Every shared file gets an IPFS UnixFS CID in one fixed profile (`dag.rs`): raw 1 MiB leaves under a
+balanced dag-pb tree of up to 1024 links per node, every block hashed with BLAKE3, so the same bytes
+have the same id everywhere. It's what `ipfs add --cid-version=1 --raw-leaves --hash=blake3
+--chunker=size-1048576 --max-file-links=1024` prints; tests compare with ids Kubo made. Only the
+format is IPFS's: freeseek doesn't talk to IPFS nodes. Folders are plain UnixFS directory nodes
+(no HAMT sharding: past Kubo's 256 KiB threshold ids differ from its, past 4 MiB we refuse).
+Changing the profile changes every id.
+
+Hashing reads every byte, so it isn't part of the scan: after each scan a background pass
+(`hash.rs`) hashes what has no id yet, idle half the time, and stores ids in batches. Until then a
+file downloads from one peer. The index keeps the id (`files.cid`) and, for files of more than one
+block, the leaf hashes (`dags`, 32 MB per TB); inner nodes follow from those. A file whose size or
+mtime changed loses its id at the next scan and isn't served by content before that.
+
+Ids travel behind browse and result messages (`wire::encode_listing`): postcard ignores trailing
+bytes, so older peers read those messages as before.
 
 Measured (`crates/core/tests/index_scale.rs`): 100 000 files scan in ~6 s, a million in ~60 s on
 a loaded machine; browsing stays in milliseconds, search in tens to hundreds of milliseconds.
