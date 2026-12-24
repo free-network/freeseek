@@ -37,6 +37,9 @@ pub struct Config {
     /// Peer ids that may see buddies-only shares.
     #[serde(default)]
     pub buddies: Vec<String>,
+    /// Pass on what the web UI downloads, by content, to whoever asks.
+    #[serde(default = "yes")]
+    pub reprovide: bool,
     /// Lag and crash reports to the libp2p-rtc project.
     #[serde(default)]
     pub reports: bool,
@@ -174,6 +177,7 @@ impl Daemon {
         let index = Arc::new(Index::open(&data.join("index.db")).context("opening the share index")?);
         sync_shares(&index, &config.shares)?;
         let service = Service::new(index, config.nick.trim(), config.buddies.iter().cloned())?;
+        service.set_reprovide(config.reprovide);
         Ok(Arc::new(Daemon { service, file: file.to_owned(), config: Mutex::new(config), data, view: OnceLock::new(), web: OnceLock::new() }))
     }
 
@@ -198,6 +202,7 @@ impl Daemon {
         if new.nick != old.nick {
             self.service.set_nick(new.nick.trim());
         }
+        self.service.set_reprovide(new.reprovide);
         *self.service.settings.buddies.write().expect("lock") = new.buddies.iter().cloned().collect();
         for (what, changed) in [
             ("slots", new.slots != old.slots),
@@ -338,7 +343,7 @@ impl Host for DaemonHost {
     fn settings(&self) -> ui::Settings {
         let Ok(daemon) = self.daemon() else { return ui::Settings::default() };
         let c = daemon.config();
-        ui::Settings { nick: c.nick.clone(), download_dir: daemon.download_dir().display().to_string(), slots: c.slots as i32, freenet_url: c.freenet_url, theme: None }
+        ui::Settings { nick: c.nick.clone(), download_dir: daemon.download_dir().display().to_string(), slots: c.slots as i32, freenet_url: c.freenet_url, theme: None, reprovide: c.reprovide }
     }
 
     fn save_settings(&self, s: ui::Settings) -> Result<String> {
@@ -349,6 +354,7 @@ impl Host for DaemonHost {
             put(&mut doc["slots"], i64::from(s.slots.max(1)));
             put(&mut doc["freenet_url"], &s.freenet_url);
             put(&mut doc["download_dir"], &s.download_dir);
+            put(&mut doc["reprovide"], s.reprovide);
             Ok(())
         })?;
         let restart = old.slots != s.slots.max(1) as usize || old.freenet_url != s.freenet_url;
@@ -510,7 +516,7 @@ mod tests {
         let file = dir.path().join("d.toml");
         std::fs::write(&file, "nick = \"box\"\n[[share]]\nname = \"Music\"\npath = \"music\"\n").unwrap();
         let c = Config::load(&file).unwrap();
-        assert_eq!((c.slots, c.rescan_minutes, c.shares[0].public), (3, 60, true));
+        assert_eq!((c.slots, c.rescan_minutes, c.shares[0].public, c.reprovide), (3, 60, true, true));
         assert_eq!(c.shares[0].path, dir.path().join("music"));
         for bad in ["nick = \"\"", "nick = \"x\"\nslot = 2", "nick = \"x\"\n[[share]]\nname = \"A\"\npath = \"nope\""] {
             std::fs::write(&file, bad).unwrap();

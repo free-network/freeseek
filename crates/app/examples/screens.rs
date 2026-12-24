@@ -13,7 +13,7 @@ fn main() {
     let w: u32 = std::env::var("W").ok().and_then(|t| t.parse().ok()).unwrap_or(1280);
     ui.set_theme(theme);
     ui.set_status(s("Online as 12D3KooWQx7… · Freenet: connected, 38 users"));
-    let si = |nick: &str, folder: &str, name: &str, size: &str, slots: i32, kind: &str, buddy: bool, hue: i32| SearchItem { nick: s(nick), initials: s(&nick[..2].to_uppercase()), hue, folder: s(folder), name: s(name), size: s(size), slots, kind: s(kind), buddy };
+    let si = |nick: &str, folder: &str, name: &str, size: &str, slots: i32, kind: &str, buddy: bool, hue: i32| SearchItem { nick: s(nick), others: if hue == 0 { 2 } else { 0 }, initials: s(&nick[..2].to_uppercase()), hue, folder: s(folder), name: s(name), size: s(size), slots, kind: s(kind), buddy };
     ui.set_search_rows(m(vec![
         si("mira", "Music/Lumen Tide/Night Shapes (2024)", "01 Night Shapes.flac", "38.2 MiB", 3, "audio", true, 0),
         si("mira", "Music/Lumen Tide/Night Shapes (2024)", "02 Night Shapes (Reprise).flac", "41.7 MiB", 3, "audio", true, 0),
@@ -50,6 +50,7 @@ fn main() {
     ui.set_share_rows(m(vec![ShareItem { name: s("Music"), path: s("/home/alice/Music"), public: true }, ShareItem { name: s("Books"), path: s("/home/alice/Documents/Books"), public: false }]));
     ui.set_share_status(s("2 431 files, 18.2 GiB shared"));
     ui.set_nick(s("alice")); ui.set_download_dir(s("/home/alice/Downloads/freeseek")); ui.set_freenet_url(s("ws://127.0.0.1:7509"));
+    ui.set_link(s("freeseek:bafyb4iazqtzkuzfgr3gg5lvrqso6q7nixfqxkus65v4ez5hhpcjpbxot3y?name=Night+Shapes+%282024%29&size=402653184&type=folder"));
     ui.window().set_size(slint::PhysicalSize::new(w, 800));
     ui.show().unwrap();
     let step = Rc::new(std::cell::Cell::new(0));

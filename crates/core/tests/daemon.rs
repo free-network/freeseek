@@ -2,9 +2,8 @@
 
 mod common;
 
-use std::collections::HashSet;
 use std::path::Path;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 use freeseek_core::daemon::Daemon;
 use freeseek_core::index::Index;
@@ -58,7 +57,7 @@ async fn the_daemon_shares_what_its_config_says() {
     let (_bob_node, rtc) = common::node(&dir.join("bob")).await;
     let bob_id = rtc.peer_id();
     let index = Arc::new(Index::open(&dir.join("bob.db")).unwrap());
-    let settings = Arc::new(Settings { nick: RwLock::new("bob".into()), buddies: RwLock::new(HashSet::new()) });
+    let settings = Arc::new(Settings::new("bob", []));
     let bob = Peer::start(rtc, index, settings, Arc::new(Transfers::default()), 1).await.unwrap();
     assert_eq!(shares_seen(&bob, &daemon_id).await, ["Music"]);
 

@@ -2,7 +2,7 @@ import { LineEdit, CheckBox, SpinBox, ComboBox, Palette, ListView } from "std-wi
 import { Theme } from "theme.slint";
 import { Icon, Btn, IconBtn, Chip, Pill, Avatar, FileTile, Bar, Card, Heading, ColumnTitle, NavItem } from "widgets.slint";
 
-export struct SearchItem { nick: string, initials: string, hue: int, folder: string, name: string, size: string, slots: int, kind: string, buddy: bool }
+export struct SearchItem { nick: string, others: int, initials: string, hue: int, folder: string, name: string, size: string, slots: int, kind: string, buddy: bool }
 export struct SearchCounts { all: int, audio: int, video: int, other: int }
 export struct BrowseItem { name: string, size: string, dir: bool, kind: string }
 export struct TransferItem {
@@ -31,6 +31,7 @@ component SearchLine inherits Rectangle {
     callback download();
     callback download-folder();
     callback browse();
+    callback link();
     height: 64px;
     background: touch.has-hover ? Theme.hover : transparent;
     touch := TouchArea { double-clicked => { root.download(); } }
@@ -60,6 +61,7 @@ component SearchLine inherits Rectangle {
                 spacing: 10px;
                 Avatar { initials: root.item.initials; hue: root.item.hue; }
                 if !root.compact: Text { text: root.item.nick; vertical-alignment: center; color: Theme.text; overflow: elide; }
+                if !root.compact && root.item.others > 0: Text { text: "+" + root.item.others; vertical-alignment: center; color: Theme.muted; font-size: 13px; }
                 if !root.compact && root.item.buddy: Icon { source: @image-url("icons/star-filled.svg"); size: 14px; color: Theme.strong; }
                 Rectangle { horizontal-stretch: 1; }
             }
@@ -77,6 +79,7 @@ component SearchLine inherits Rectangle {
             spacing: 6px;
             IconBtn { icon: @image-url("icons/download.svg"); label: "Download " + root.item.name; primary: true; clicked => { root.download(); } }
             IconBtn { icon: @image-url("icons/folder.svg"); label: "Download folder " + root.item.folder; clicked => { root.download-folder(); } }
+            if !root.compact: IconBtn { icon: @image-url("icons/link.svg"); label: "Link to " + root.item.name; clicked => { root.link(); } }
         }
     }
     Line { y: parent.height - 1px; }
@@ -84,11 +87,13 @@ component SearchLine inherits Rectangle {
 
 component BrowseLine inherits Rectangle {
     in property <BrowseItem> item;
+    in property <bool> own;
     callback open();
     callback download();
+    callback link();
     height: 56px;
     background: touch.has-hover ? Theme.hover : transparent;
-    touch := TouchArea { double-clicked => { if root.item.dir { root.open(); } else { root.download(); } } }
+    touch := TouchArea { double-clicked => { if root.item.dir { root.open(); } else if !root.own { root.download(); } } }
     HorizontalLayout {
         padding-left: 14px;
         padding-right: 14px;
@@ -97,10 +102,11 @@ component BrowseLine inherits Rectangle {
         Text { text: root.item.name; horizontal-stretch: 1; vertical-alignment: center; font-weight: 600; font-size: 14px; color: Theme.text; overflow: elide; }
         Text { width: 90px; text: root.item.size; vertical-alignment: center; color: Theme.text2; font-size: 13px; }
         HorizontalLayout {
-            width: 78px;
+            width: 120px;
             spacing: 6px;
             alignment: end;
-            IconBtn { icon: @image-url("icons/download.svg"); label: "Download " + root.item.name; clicked => { root.download(); } }
+            IconBtn { icon: @image-url("icons/link.svg"); label: "Link to " + root.item.name; clicked => { root.link(); } }
+            if !root.own: IconBtn { icon: @image-url("icons/download.svg"); label: "Download " + root.item.name; clicked => { root.download(); } }
             if root.item.dir: IconBtn { icon: @image-url("icons/chevron.svg"); label: "Open " + root.item.name; primary: true; clicked => { root.open(); } }
         }
     }
@@ -214,6 +220,7 @@ component ShareLine inherits Rectangle {
     in property <ShareItem> item;
     callback toggle();
     callback remove();
+    callback browse();
     height: 64px;
     HorizontalLayout {
         padding-left: 14px;
@@ -240,6 +247,7 @@ component ShareLine inherits Rectangle {
                 clicked => { root.toggle(); }
             }
             IconBtn { icon: @image-url("icons/trash.svg"); label: "Remove " + root.item.name; clicked => { root.remove(); } }
+            IconBtn { icon: @image-url("icons/chevron.svg"); label: "Look into " + root.item.name; primary: true; clicked => { root.browse(); } }
         }
     }
     Line { y: parent.height - 1px; }
@@ -324,9 +332,11 @@ export component AppWindow inherits Window {
     callback search-download(int);
     callback search-download-folder(int);
     callback search-browse(int);
+    callback search-link(int);
 
     // Browse
     in property <string> browse-user;
+    in property <bool> browse-own;
     in property <string> browse-nick;
     in property <string> browse-initials;
     in property <int> browse-hue;
@@ -342,6 +352,11 @@ export component AppWindow inherits Window {
     callback browse-more();
     callback browse-download(int);
     callback browse-download-here();
+    callback browse-link(int);
+
+    // A link to copy, over the status line; empty: none.
+    in property <string> link;
+    callback link-close();
 
     // Transfers
     in property <[TransferItem]> transfer-rows;
@@ -376,6 +391,7 @@ export component AppWindow inherits Window {
     callback share-add(string, string, bool);
     callback share-remove(int);
     callback share-toggle(int);
+    callback share-browse(int);
     callback shares-rescan();
 
     // Settings
@@ -383,6 +399,7 @@ export component AppWindow inherits Window {
     in-out property <string> download-dir;
     in-out property <int> slots: 3;
     in-out property <string> freenet-url;
+    in-out property <bool> reprovide: true;
     // 0: follow the system, 1: light, 2: dark.
     in-out property <int> theme;
     changed theme => { Palette.color-scheme = [ColorScheme.unknown, ColorScheme.light, ColorScheme.dark][root.theme]; }
@@ -513,7 +530,7 @@ export component AppWindow inherits Window {
                                         }
                                         if query.text == "": Text {
                                             x: 0;
-                                            text: "words to find; -word to leave out";
+                                            text: root.compact ? "words, or a freeseek: link" : "words to find, -word to leave out, or a freeseek: link";
                                             font-size: 16px;
                                             color: Theme.muted;
                                             vertical-alignment: center;
@@ -553,7 +570,7 @@ export component AppWindow inherits Window {
                                     ColumnTitle { text: root.compact ? "" : "FROM"; width: root.compact ? 30px : 160px; }
                                     if !root.compact: ColumnTitle { text: "SIZE"; width: 80px; }
                                     ColumnTitle { text: "SLOTS"; width: 90px; }
-                                    Rectangle { width: 78px; }
+                                    Rectangle { width: root.compact ? 78px : 120px; }
                                 }
                                 Line { }
                                 if root.search-rows.length == 0: Muted { text: "Results show up here as people answer."; horizontal-alignment: center; vertical-alignment: center; vertical-stretch: 1; font-size: 14px; }
@@ -565,6 +582,7 @@ export component AppWindow inherits Window {
                                         download => { root.search-download(i); }
                                         download-folder => { root.search-download-folder(i); }
                                         browse => { root.search-browse(i); }
+                                        link => { root.search-link(i); }
                                     }
                                 }
                             }
@@ -603,7 +621,7 @@ export component AppWindow inherits Window {
                                     }
                                     Text { text: root.browse-stats; color: Theme.text2; font-size: 13px; overflow: elide; }
                                 }
-                                if root.browse-path != "": Btn { text: "Download this folder"; icon-only: root.compact; icon: @image-url("icons/download.svg"); primary: true; clicked => { root.browse-download-here(); } }
+                                if root.browse-path != "" && !root.browse-own: Btn { text: "Download this folder"; icon-only: root.compact; icon: @image-url("icons/download.svg"); primary: true; clicked => { root.browse-download-here(); } }
                             }
                         }
                         if root.browse-nick != "": HorizontalLayout {
@@ -638,7 +656,9 @@ export component AppWindow inherits Window {
                                     for item[i] in root.browse-rows: BrowseLine {
                                         item: item;
                                         open => { root.browse-open(i); }
+                                        own: root.browse-own;
                                         download => { root.browse-download(i); }
+                                        link => { root.browse-link(i); }
                                     }
                                 }
                                 if root.browse-has-more: HorizontalLayout {
@@ -821,6 +841,7 @@ export component AppWindow inherits Window {
                                         item: item;
                                         toggle => { root.share-toggle(i); }
                                         remove => { root.share-remove(i); }
+                                        browse => { root.share-browse(i); }
                                     }
                                 }
                             }
@@ -871,6 +892,7 @@ export component AppWindow inherits Window {
                                 Field { label: "Upload slots"; SpinBox { minimum: 1; maximum: 20; value <=> root.slots; } }
                                 Field { label: "Freenet node"; LineEdit { text <=> root.freenet-url; } }
                                 Field { label: "Theme"; theme-box := ComboBox { model: ["System", "Light", "Dark"]; current-index <=> root.theme; } }
+                                Field { label: "Downloads"; reprovide-box := CheckBox { text: root.compact ? "Pass on to others" : "Pass on to others who look for the same files"; checked <=> root.reprovide; } }
                                 HorizontalLayout {
                                     alignment: end;
                                     Btn { text: "Save"; icon: @image-url("icons/check.svg"); primary: true; clicked => { root.settings-save(); } }
@@ -878,6 +900,20 @@ export component AppWindow inherits Window {
                             }
                         }
                     }
+                }
+            }
+            if root.link != "": Rectangle {
+                height: 60px;
+                background: Theme.panel;
+                Rectangle { y: 0; height: 1px; background: Theme.border; }
+                HorizontalLayout {
+                    padding: 10px;
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    spacing: 10px;
+                    link-edit := LineEdit { horizontal-stretch: 1; text: root.link; read-only: true; }
+                    Btn { text: "Copy link"; icon-only: root.compact; icon: @image-url("icons/link.svg"); primary: true; clicked => { link-edit.select-all(); link-edit.copy(); } }
+                    IconBtn { icon: @image-url("icons/x.svg"); label: "Close link"; clicked => { root.link-close(); } }
                 }
             }
             Rectangle {

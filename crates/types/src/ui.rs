@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SearchItem {
     pub nick: String,
+    /// How many more people have the same file.
+    pub others: i32,
     pub initials: String,
     pub hue: i32,
     pub folder: String,
@@ -36,6 +38,8 @@ pub struct BrowseItem {
 /// The user being browsed, and where in their shares.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Browse {
+    /// These are our own shares: nothing to download.
+    pub own: bool,
     /// "nick (peer id)"; empty: browsing nobody.
     pub user: String,
     pub nick: String,
@@ -125,6 +129,8 @@ pub struct Settings {
     /// 0 follow the system, 1 light, 2 dark; None: the window keeps its own (the daemon stores
     /// none).
     pub theme: Option<i32>,
+    /// Pass on what we download.
+    pub reprovide: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -141,6 +147,8 @@ pub enum Update {
     RoomLines(Vec<RoomLine>),
     Shares { rows: Vec<ShareItem>, status: String },
     Settings(Settings),
+    /// A link to copy; empty: none.
+    Link(String),
 }
 
 impl Update {
@@ -158,6 +166,7 @@ impl Update {
             Update::RoomLines(_) => 7,
             Update::Shares { .. } => 8,
             Update::Settings(_) => 9,
+            Update::Link(_) => 10,
         }
     }
 }
@@ -165,18 +174,22 @@ impl Update {
 /// Rows are indexes into what the window was last shown.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Command {
+    /// Words to find, or a `freeseek:` link to download.
     Search(String),
     /// all, audio, video or other; and free slots only.
     SearchFilter { kind: String, free: bool },
     SearchDownload(i32),
     SearchDownloadFolder(i32),
     SearchBrowse(i32),
+    SearchLink(i32),
     BrowseOpen(i32),
     BrowseUp,
     BrowseCrumb(i32),
     BrowseMore,
     BrowseDownload(i32),
     BrowseDownloadHere,
+    BrowseLink(i32),
+    LinkClose,
     /// 0 all, 1 downloads, 2 uploads.
     TransfersShow(i32),
     TransferCancel(i32),
@@ -189,6 +202,7 @@ pub enum Command {
     ShareAdd { name: String, path: String, public: bool },
     ShareRemove(i32),
     ShareToggle(i32),
+    ShareBrowse(i32),
     SharesRescan,
     SettingsSave(Settings),
 }

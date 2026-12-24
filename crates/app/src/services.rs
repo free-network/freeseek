@@ -17,6 +17,8 @@ pub struct Config {
     pub slots: usize,
     pub freenet_url: String,
     pub buddies: Vec<String>,
+    /// Pass on what we download.
+    pub reprovide: bool,
     /// Lag and crash reports to the libp2p-rtc project.
     pub reports: bool,
     pub theme: Theme,
@@ -43,6 +45,7 @@ impl Default for Config {
             slots: 3,
             freenet_url: freenet::DEFAULT_URL.into(),
             buddies: Vec::new(),
+            reprovide: true,
             reports: false,
             theme: Theme::System,
         }
@@ -125,6 +128,7 @@ impl Services {
         std::fs::create_dir_all(&p.data)?;
         let index = Arc::new(Index::open(&p.data.join("index.db")).context("opening the share index")?);
         let service = Service::new(index, &config.nick, config.buddies.iter().cloned())?;
+        service.set_reprovide(config.reprovide);
         Ok(Arc::new(Services { config: Mutex::new(config), service }))
     }
 

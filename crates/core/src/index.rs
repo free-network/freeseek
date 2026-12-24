@@ -59,6 +59,23 @@ const MIGRATIONS: &[M<'_>] = &[
     CREATE INDEX files_unhashed ON files(id) WHERE cid IS NULL;
     CREATE TABLE dags (cid BLOB PRIMARY KEY, leaves BLOB NOT NULL);",
     ),
+    // Finished downloads we pass on.
+    M::up(
+        "CREATE TABLE provided (path TEXT PRIMARY KEY, cid BLOB NOT NULL, size INTEGER NOT NULL, mtime INTEGER NOT NULL);
+    CREATE INDEX provided_by_cid ON provided(cid);",
+    ),
+    // Folder nodes behind links: of our shares (`root`; gone with it, and visible as it is), of
+    // others' folders we linked (`mine`), and of links we opened.
+    M::up(
+        "CREATE TABLE nodes (
+        cid BLOB NOT NULL,
+        block BLOB NOT NULL,
+        root INTEGER REFERENCES roots(id) ON DELETE CASCADE,
+        mine INTEGER NOT NULL
+    );
+    CREATE INDEX nodes_by_cid ON nodes(cid);
+    CREATE INDEX nodes_by_root ON nodes(root);",
+    ),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -156,6 +173,13 @@ fn open(path: &Path) -> Result<Connection> {
     Ok(conn)
 }
 
+/// `(path, size, mtime)` rows of finished downloads.
+fn provided(db: &Connection, sql: &str, params: impl rusqlite::Params) -> Result<Vec<(String, u64, u64)>> {
+    let mut stmt = db.prepare_cached(sql)?;
+    let rows = stmt.query_map(params, |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u64, r.get::<_, i64>(2)? as u64)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 fn store_dag(tx: &Connection, dag: &Dag) -> Result<()> {
     if dag.root.codec == Codec::DagPb {
         tx.prepare_cached("INSERT OR IGNORE INTO dags (cid, leaves) VALUES (?1, ?2)")?.execute(params![cid_blob(&dag.root), dag.leaves.as_flattened()])?;
@@ -242,9 +266,11 @@ impl Index {
         self.count_unhashed()
     }
 
-    /// Forgets the content id of a file that turned out to hold something else; it's hashed again.
+    /// Forgets a content id whose file turned out to hold something else; a share is hashed again.
     pub fn forget_hash(&self, cid: &Cid) -> Result<()> {
-        self.db().execute("UPDATE files SET cid = NULL WHERE cid = ?1", [cid_blob(cid)])?;
+        let conn = open(&self.path)?;
+        conn.execute("UPDATE files SET cid = NULL WHERE cid = ?1", [cid_blob(cid)])?;
+        conn.execute("DELETE FROM provided WHERE cid = ?1", [cid_blob(cid)])?;
         self.count_unhashed()?;
         self.scanned.send_modify(|n| *n += 1);
         Ok(())
@@ -269,6 +295,56 @@ impl Index {
             }
         }
         Ok(None)
+    }
+
+    /// Remembers a finished download, to pass it on for as long as it stays as it is.
+    pub fn provide(&self, dag: &Dag, path: &Path) -> Result<()> {
+        let meta = std::fs::metadata(path)?;
+        let text = path.to_str().ok_or_else(|| Error::BadRoot(format!("{} isn't UTF-8", path.display())))?;
+        let mut conn = open(&self.path)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute("INSERT OR REPLACE INTO provided (path, cid, size, mtime) VALUES (?1, ?2, ?3, ?4)", params![text, cid_blob(&dag.root), meta.len() as i64, mtime_secs(&meta)])?;
+        store_dag(&tx, dag)?;
+        Ok(tx.commit()?)
+    }
+
+    /// The finished download with content `cid`, if it's still there unchanged.
+    pub fn provided(&self, cid: &Cid) -> Result<Option<Held>> {
+        let rows = provided(&self.db(), "SELECT path, size, mtime FROM provided WHERE cid = ?1", [cid_blob(cid)])?;
+        Ok(rows.into_iter().find(|(path, size, mtime)| unchanged(Path::new(path), *size, *mtime)).map(|(path, size, mtime)| Held { path: path.into(), size, mtime, restricted: false }))
+    }
+
+    /// The share folder `dir` is in.
+    pub fn root_of(&self, dir: u64) -> Result<Option<i64>> {
+        Ok(self.db().query_row("SELECT root FROM dirs WHERE id = ?1", [dir as i64], |r| r.get(0)).optional()?)
+    }
+
+    /// Keeps the folder nodes of a link, for whoever opens it: of a share of ours (`root`), or
+    /// not; `mine` if we made the link.
+    pub fn store_nodes(&self, nodes: &[(Cid, Vec<u8>)], root: Option<i64>, mine: bool) -> Result<()> {
+        let mut conn = open(&self.path)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for (cid, block) in nodes {
+            tx.prepare_cached(
+                "INSERT INTO nodes (cid, block, root, mine) SELECT ?1, ?2, ?3, ?4
+                 WHERE NOT EXISTS (SELECT 1 FROM nodes WHERE cid = ?1 AND root IS ?3 AND mine >= ?4)",
+            )?
+            .execute(params![cid_blob(cid), block, root, mine])?;
+        }
+        Ok(tx.commit()?)
+    }
+
+    /// A linked folder's node, and whether only buddies may have it. `pass_on`: also from links
+    /// we only opened.
+    pub fn node(&self, cid: &Cid, access: Access, pass_on: bool) -> Result<Option<(Vec<u8>, bool)>> {
+        Ok(self
+            .db()
+            .prepare_cached(
+                "SELECT n.block, n.root IS NOT NULL AND NOT r.public AS restricted FROM nodes n LEFT JOIN roots r ON r.id = n.root
+                 WHERE n.cid = ?1 AND (n.root IS NULL OR r.public OR ?2) AND (n.mine OR ?3) ORDER BY restricted LIMIT 1",
+            )?
+            .query_row(params![cid_blob(cid), access.buddy, pass_on], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?)
     }
 
     /// The leaf hashes of a file of ours, 32 bytes each.
@@ -391,7 +467,16 @@ impl Index {
         }
         tx.execute("DELETE FROM files WHERE seen < ?1 AND dir IN (SELECT id FROM dirs WHERE root = ?2)", params![scan_id, root.id])?;
         tx.execute("DELETE FROM dirs WHERE root = ?1 AND seen < ?2", params![root.id, scan_id])?;
-        tx.execute("DELETE FROM dags WHERE NOT EXISTS (SELECT 1 FROM files WHERE files.cid = dags.cid)", [])?;
+        for (path, size, mtime) in provided(&tx, "SELECT path, size, mtime FROM provided", [])? {
+            if !unchanged(Path::new(&path), size, mtime) {
+                tx.execute("DELETE FROM provided WHERE path = ?1", [path])?;
+            }
+        }
+        tx.execute(
+            "DELETE FROM dags WHERE NOT EXISTS (SELECT 1 FROM files WHERE files.cid = dags.cid)
+             AND NOT EXISTS (SELECT 1 FROM provided WHERE provided.cid = dags.cid)",
+            [],
+        )?;
         tx.commit()?;
         self.count_unhashed()?;
         self.scanned.send_modify(|n| *n += 1);

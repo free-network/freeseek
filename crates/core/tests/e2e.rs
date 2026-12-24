@@ -5,21 +5,12 @@
 
 mod common;
 
-use std::collections::HashSet;
 use std::path::Path;
-use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
-use common::{node, T};
-use freeseek_core::index::Index;
-use freeseek_core::peer::{Peer, Settings};
-use freeseek_core::transfer::{part_path, State, Transfers};
+use common::{finished, peer, write, T};
+use freeseek_core::transfer::{part_path, State};
 use tokio::time::timeout;
-
-fn write(path: &Path, bytes: &[u8]) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, bytes).unwrap();
-}
 
 fn tree_files(root: &Path) -> Vec<(String, Vec<u8>)> {
     let mut all: Vec<(String, Vec<u8>)> = walk(root).into_iter().map(|p| (p.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/"), std::fs::read(&p).unwrap())).collect();
@@ -34,29 +25,6 @@ fn walk(dir: &Path) -> Vec<std::path::PathBuf> {
         if path.is_dir() { out.extend(walk(&path)) } else { out.push(path) }
     }
     out
-}
-
-async fn peer(dir: &Path, nick: &str, slots: usize) -> (freeseek_core::rtc::supervisor::Supervisor, Arc<Peer>) {
-    let (sup, rtc) = node(&dir.join("node")).await;
-    let index = Arc::new(Index::open(&dir.join("index.db")).unwrap());
-    let settings = Arc::new(Settings { nick: RwLock::new(nick.into()), buddies: RwLock::new(HashSet::new()) });
-    let peer = Peer::start(rtc, index, settings, Arc::new(Transfers::default()), slots).await.unwrap();
-    (sup, peer)
-}
-
-async fn finished(transfers: &Transfers, id: u64) -> State {
-    let mut changes = transfers.watch();
-    timeout(Duration::from_secs(60), async {
-        loop {
-            let state = transfers.snapshot().into_iter().find(|t| t.id == id).unwrap().state;
-            if matches!(state, State::Done | State::Failed(_) | State::Cancelled) {
-                return state;
-            }
-            changes.changed().await.unwrap();
-        }
-    })
-    .await
-    .expect("transfer never finished")
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -109,7 +77,7 @@ async fn search_browse_and_download_between_two_peers() {
     let file = results.hits[0].file.clone();
     let downloads = da.path().join("downloads");
     write(&part_path(&downloads.join("Long Mix.flac")), &big[..1_000_000]);
-    let id = a.download_file(&from, Some(&hint), file, &downloads).unwrap();
+    let id = a.download_file(&from, Some(&hint), Vec::new(), file, &downloads).unwrap();
     assert_eq!(finished(&a.transfers, id).await, State::Done);
     assert_eq!(std::fs::read(downloads.join("Long Mix.flac")).unwrap(), big);
     assert!(!part_path(&downloads.join("Long Mix.flac")).exists());

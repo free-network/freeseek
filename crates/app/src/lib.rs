@@ -38,7 +38,7 @@ mod desktop {
     impl Host for Desktop {
         fn settings(&self) -> ui::Settings {
             let c = self.0.config();
-            ui::Settings { nick: c.nick, download_dir: c.download_dir.display().to_string(), slots: c.slots as i32, freenet_url: c.freenet_url, theme: Some(c.theme as i32) }
+            ui::Settings { nick: c.nick, download_dir: c.download_dir.display().to_string(), slots: c.slots as i32, freenet_url: c.freenet_url, theme: Some(c.theme as i32), reprovide: c.reprovide }
         }
 
         fn save_settings(&self, s: ui::Settings) -> Result<String> {
@@ -48,6 +48,8 @@ mod desktop {
             config.download_dir = s.download_dir.into();
             config.slots = s.slots.max(1) as usize;
             config.freenet_url = s.freenet_url;
+            config.reprovide = s.reprovide;
+            self.0.set_reprovide(s.reprovide);
             if let Some(theme) = s.theme {
                 config.theme = [services::Theme::System, services::Theme::Light, services::Theme::Dark][theme.clamp(0, 2) as usize];
             }

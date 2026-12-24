@@ -8,6 +8,7 @@ nick = "my-box"
 # buddies = ["12D3Koo..."]   # peer ids that see the buddies-only shares
 # data_dir = "/var/lib/freeseek"   # index and rtc-node state; default: the user's data dir + /daemon
 # rescan_minutes = 60       # 0: only on start and reload
+# reprovide = true          # pass on finished (and running) downloads to whoever asks for that content
 # reports = false           # lag and crash reports to the libp2p-rtc project
 
 # The web UI: the whole app in a browser (search, download to download_dir, chat, and Shares and

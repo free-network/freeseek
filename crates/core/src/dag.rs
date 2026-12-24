@@ -18,6 +18,8 @@ use ipld_dagpb::{PbLink, PbNode};
 
 /// Bytes per leaf.
 pub const BLOCK: usize = 1024 * 1024;
+/// Largest file we deal in: its leaf hashes are held in memory (32 MB per TB).
+pub const MAX_FILE: u64 = 16 << 40;
 /// Links per node.
 const WIDTH: usize = 1024;
 /// Largest folder node we make or take (tens of thousands of entries).
@@ -90,39 +92,38 @@ fn varint(mut n: u64, out: &mut Vec<u8>) {
     out.push(n as u8);
 }
 
+#[derive(Clone, Copy)]
+struct Node {
+    cid: Cid,
+    tsize: u64,
+    size: u64,
+}
+
+/// The node over `children`.
+fn node(children: &[Node]) -> Node {
+    let size = children.iter().map(|c| c.size).sum();
+    // UnixFS's Data message: type = File, filesize, blocksizes.
+    let mut data = vec![0x08, 2, 0x18];
+    varint(size, &mut data);
+    for child in children {
+        data.push(0x20);
+        varint(child.size, &mut data);
+    }
+    let links = children.iter().map(|c| PbLink { cid: to_cid(&c.cid), name: Some(String::new()), size: Some(c.tsize) }).collect();
+    let block = PbNode { links, data: Some(data.into()) }.into_bytes();
+    Node { cid: Cid { codec: Codec::DagPb, hash: hash(&block) }, tsize: block.len() as u64 + children.iter().map(|c| c.tsize).sum::<u64>(), size }
+}
+
+fn leaf(hash: Hash, len: u64) -> Node {
+    Node { cid: Cid { codec: Codec::Raw, hash }, tsize: len, size: len }
+}
+
 impl Dag {
     /// The tree over `leaves` (one per [`BLOCK`]) of a file of `size` bytes.
     pub fn new(leaves: Vec<Hash>, size: u64) -> Dag {
-        struct Node {
-            cid: Cid,
-            tsize: u64,
-            size: u64,
-        }
-        let mut level: Vec<Node> = leaves
-            .iter()
-            .enumerate()
-            .map(|(i, hash)| {
-                let len = leaf_len(size, i as u64) as u64;
-                Node { cid: Cid { codec: Codec::Raw, hash: *hash }, tsize: len, size: len }
-            })
-            .collect();
+        let mut level: Vec<Node> = leaves.iter().enumerate().map(|(i, hash)| leaf(*hash, leaf_len(size, i as u64) as u64)).collect();
         while level.len() > 1 {
-            level = level
-                .chunks(WIDTH)
-                .map(|children| {
-                    let size = children.iter().map(|c| c.size).sum();
-                    // UnixFS's Data message: type = File, filesize, blocksizes.
-                    let mut data = vec![0x08, 2, 0x18];
-                    varint(size, &mut data);
-                    for child in children {
-                        data.push(0x20);
-                        varint(child.size, &mut data);
-                    }
-                    let links = children.iter().map(|c| PbLink { cid: to_cid(&c.cid), name: Some(String::new()), size: Some(c.tsize) }).collect();
-                    let block = PbNode { links, data: Some(data.into()) }.into_bytes();
-                    Node { cid: Cid { codec: Codec::DagPb, hash: hash(&block) }, tsize: block.len() as u64 + children.iter().map(|c| c.tsize).sum::<u64>(), size }
-                })
-                .collect();
+            level = level.chunks(WIDTH).map(node).collect();
         }
         let root = level.pop().expect("a file has at least one leaf");
         Dag { root: root.cid, leaves, tsize: root.tsize }
@@ -149,10 +150,22 @@ impl Dag {
     }
 }
 
-/// Bytes of all blocks of a file of `size` bytes: what a link to it carries, which depends on
-/// nothing else.
+/// Bytes of all blocks of a file of `size` bytes (at most [`MAX_FILE`]): what a link to it
+/// carries, which depends on nothing else.
 pub fn tsize(size: u64) -> u64 {
-    Dag::new(vec![[0; 32]; leaf_count(size) as usize], size).tsize
+    // All nodes of a level are alike but the last, and a node's length doesn't depend on hashes.
+    let mut count = leaf_count(size) as usize;
+    let (mut full, mut last) = (leaf([0; 32], BLOCK as u64), leaf([0; 32], leaf_len(size, count as u64 - 1) as u64));
+    while count > 1 {
+        let mut children = vec![full; (count - 1) % WIDTH + 1];
+        *children.last_mut().expect("not empty") = last;
+        last = node(&children);
+        if count > WIDTH {
+            full = node(&vec![full; WIDTH]);
+        }
+        count = count.div_ceil(WIDTH);
+    }
+    last.tsize
 }
 
 /// An entry of a folder node.
@@ -220,6 +233,9 @@ mod tests {
             assert_eq!(parse(id).unwrap(), d.root);
             assert_eq!(d.leaves.len() as u64, leaf_count(n as u64));
             assert_eq!(d.tsize, tsize(n as u64));
+        }
+        for size in [1023, 1024, 1025, 2048, 2049, 5000].map(|n| n * BLOCK as u64 + 9) {
+            assert_eq!(tsize(size), Dag::new(vec![[0; 32]; leaf_count(size) as usize], size).tsize, "{size} bytes");
         }
         // Two levels of nodes: 1025 blocks of zeros and a bit.
         let zeros = std::io::Read::take(std::io::repeat(0), 1025 * BLOCK as u64 + 7);

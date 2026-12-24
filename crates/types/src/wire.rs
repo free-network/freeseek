@@ -7,6 +7,12 @@ pub const BROWSE: &str = "/freeseek/browse/1";
 pub const SEARCH_RESULTS: &str = "/freeseek/results/1";
 pub const TRANSFER: &str = "/freeseek/transfer/1";
 pub const CHAT: &str = "/freeseek/chat/1";
+/// Files by content, a block at a time, from whoever has them.
+pub const BLOCKS: &str = "/freeseek/blocks/1";
+/// Answers to [`WHO_TOPIC`].
+pub const PROVIDERS: &str = "/freeseek/providers/1";
+/// App topic for asking who has some content.
+pub const WHO_TOPIC: &str = "/freeseek/who-has/1";
 /// App topic searches are flooded on (v3 scope `topics: ["/freeseek/"]`).
 pub const SEARCH_TOPIC: &str = "/freeseek/search/1";
 
@@ -139,6 +145,7 @@ pub enum TransferReply {
     /// Waiting for an upload slot: our place in the queue (0 is next). Sent again as it moves.
     Queued { position: u32 },
     /// The file's size; its bytes from the offset follow as messages, then the channel closes.
+    /// Behind it ([`encode_with`]): whether only buddies may have the file.
     Start { size: u64 },
     Error(TransferError),
 }
@@ -153,6 +160,108 @@ pub enum TransferError {
     BadOffset,
     /// The uploader couldn't read it.
     Unreadable,
+}
+
+/// Most ids in one [`Who`]: a topic message holds 64 KiB.
+pub const MAX_WHO: usize = 500;
+/// Most blocks one turn at an upload slot sends.
+pub const TURN: usize = 16;
+/// Most leaf hashes in one [`BlocksReply::Leaves`].
+pub const LEAVES: usize = 32 * 1024;
+
+/// Asks on [`WHO_TOPIC`] who has some content. Signed like a [`Query`], under
+/// [`crate::WHO_DOMAIN`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Who {
+    pub id: u64,
+    pub cids: Vec<Cid>,
+    /// The asker's `PeerId` and hint: where answers go.
+    pub from: String,
+    pub hint: String,
+    /// Unix seconds.
+    pub ts: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignedWho {
+    pub who: Who,
+    pub sig: Vec<u8>,
+}
+
+impl Who {
+    pub fn signed_data(&self) -> Vec<u8> {
+        encode(self)
+    }
+}
+
+/// On a [`PROVIDERS`] channel the responder opens: which of the [`Who`]'s ids it has, all or in
+/// part, by position.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Providers {
+    pub who: u64,
+    pub have: Vec<u32>,
+}
+
+/// Blocks channel: the client asks, the server answers in order. A client that wants blocks asks
+/// for a `Turn`, waits for `Ready`, and only then says which: what it needs may have changed
+/// while it queued.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BlocksRequest {
+    /// Do you have this file, and which blocks of it? The requests below are about it. Asked
+    /// again to hear what a peer that is still downloading got since.
+    Have(Cid),
+    /// Its leaf hashes from leaf `from`.
+    Leaves { from: u32 },
+    /// Wait for an upload slot.
+    Turn,
+    /// The answer to `Ready`: up to [`TURN`] blocks, by position. They follow as one message
+    /// each, in this order, and the turn is over.
+    Want(Vec<u32>),
+    /// The nodes of linked folders, up to [`PAGE`] ids; needs no turn.
+    Nodes(Vec<Cid>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BlocksReply {
+    Have {
+        size: u64,
+        /// Shared with buddies only: not to be passed on.
+        restricted: bool,
+        blocks: Blocks,
+    },
+    NotFound,
+    /// Up to [`LEAVES`] hashes of 32 bytes.
+    Leaves(Vec<u8>),
+    /// Our place in the queue for a slot (0 is next). Sent again as it moves.
+    Queued { position: u32 },
+    Ready,
+    /// The first of the folder nodes asked for, as many as fit; `None` for those it has none of
+    /// (files, that is, if it has their folder).
+    Nodes { nodes: Vec<Option<Vec<u8>>>, restricted: bool },
+}
+
+/// The blocks of a file a peer has.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Blocks {
+    All,
+    /// A bit each, lowest first.
+    Some(Vec<u8>),
+}
+
+impl Blocks {
+    pub fn has(&self, i: usize) -> bool {
+        match self {
+            Blocks::All => true,
+            Blocks::Some(bits) => bits.get(i / 8).is_some_and(|b| b >> (i % 8) & 1 == 1),
+        }
+    }
+
+    pub fn of(have: &[bool]) -> Blocks {
+        if have.iter().all(|h| *h) {
+            return Blocks::All;
+        }
+        Blocks::Some(have.chunks(8).map(|bits| bits.iter().enumerate().fold(0, |byte, (i, h)| byte | u8::from(*h) << i)).collect())
+    }
 }
 
 /// Bytes per data message on a transfer channel.
@@ -262,6 +371,14 @@ mod tests {
         // A peer that doesn't know the extra reads the message as before, and we read its.
         assert_eq!(decode::<BrowseResponse>(&bytes).unwrap(), walk(None));
         assert_eq!(decode_listing::<BrowseResponse>(&encode(&walk(None))).unwrap(), (walk(None), false));
+    }
+
+    #[test]
+    fn block_maps_hold_what_they_were_made_of() {
+        let have: Vec<bool> = (0..19).map(|i| i % 3 == 0).collect();
+        let blocks = Blocks::of(&have);
+        assert!((0..19).all(|i| blocks.has(i) == have[i]) && !blocks.has(400));
+        assert_eq!(Blocks::of(&[true; 9]), Blocks::All);
     }
 
     #[test]

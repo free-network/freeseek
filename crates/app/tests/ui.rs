@@ -6,9 +6,8 @@
 //! Needs the `freenet` binary (`FREENET_BIN`, default on PATH):
 //! `cargo test -p freeseek --test ui -- --ignored`. `FREESEEK_RTC_NODE` runs a given rtc-node.
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use freeseek::{AppWindow, NodeSource};
@@ -111,8 +110,9 @@ async fn bob(dir: &Path, freenet_url: &str, music: &Path) -> Bob {
     let index = Arc::new(Index::open(&dir.join("index.db")).unwrap());
     let root = index.add_root("Music", music, true).unwrap();
     index.scan(root.id, |_| {}).unwrap();
+    freeseek_core::hash::pass(&index, |_| true);
     let (files, bytes) = index.totals(freeseek_core::index::Access::PUBLIC).unwrap();
-    let settings = Arc::new(Settings { nick: RwLock::new("bob".into()), buddies: RwLock::new(HashSet::new()) });
+    let settings = Arc::new(Settings::new("bob", []));
     let peer = Peer::start(rtc.clone(), index, settings, Arc::new(Transfers::default()), 2).await.unwrap();
     let freenet = Freenet::start(freenet_url.into());
     let (me_tx, me) = watch::channel(Me { nick: "bob".into(), files, bytes });
@@ -337,6 +337,24 @@ fn script(ui: &Weak<AppWindow>, rt: &tokio::runtime::Handle, bob: &Bob, download
     click(ui, "Clear finished");
     wait(ui, "a cleared list", |ui| rows(ui.get_transfer_rows()).is_empty().then_some(()));
 
+    // A link to one of Bob's folders, pasted into the search field, downloads it.
+    open_tab(ui, "Browse");
+    click(ui, "Open Music");
+    wait(ui, "Music's folders again", |ui| rows(ui.get_browse_rows()).iter().any(|r| r.name == "Artist").then_some(()));
+    click(ui, "Link to Artist");
+    let link = wait(ui, "a link", |ui| Some(ui.get_link().to_string()).filter(|l| l.starts_with("freeseek:")));
+    click(ui, "Copy link");
+    click(ui, "Close link");
+    wait(ui, "the link closed", |ui| ui.get_link().is_empty().then_some(()));
+    open_tab(ui, "Search");
+    type_into(ui, "query", link);
+    click(ui, "Search");
+    wait(ui, "the linked folder to finish", |ui| {
+        (ui.get_tab() == 2 && rows(ui.get_transfer_rows()).iter().filter(|t| !t.upload && t.state == "done").count() == 48).then_some(())
+    });
+    assert_eq!(files_under(&downloads.join("Artist")), files_under(&music.join("Artist")));
+    click(ui, "Clear finished");
+
     // Share folders from the window: one public, one for buddies.
     open_tab(ui, "Shares");
     type_into(ui, "share-name", "Mine".into());
@@ -356,6 +374,21 @@ fn script(ui: &Weak<AppWindow>, rt: &tokio::runtime::Handle, bob: &Bob, download
     });
     assert!(!shares.public, "Secret is for buddies");
 
+    // Alice looks into her own share: links, but nothing to download.
+    wait(ui, "her shares hashed", |ui| (!ui.get_share_status().contains("to hash")).then_some(()));
+    click(ui, "Look into Mine");
+    wait(ui, "her own share", |ui| (ui.get_tab() == 1 && ui.get_browse_own() && rows(ui.get_browse_rows()).iter().any(|r| r.name == "Notes")).then_some(()));
+    click(ui, "Link to Notes");
+    let link = wait(ui, "a link to her folder", |ui| Some(ui.get_link().to_string()).filter(|l| l.contains("name=Notes")));
+    rt.block_on(async {
+        let opened = bob.peer.open_link(&link.parse().unwrap(), &bob_downloads(alice_dir)).await.unwrap();
+        let mut changes = bob.peer.transfers.watch();
+        while !bob.peer.transfers.snapshot().iter().any(|t| t.id == opened.ids[0] && t.state == State::Done) {
+            changes.changed().await.unwrap();
+        }
+    });
+    assert_eq!(std::fs::read(bob_downloads(alice_dir).join("Notes/recipe.txt")).unwrap(), b"bread");
+
     // Bob browses Alice and downloads from her: an upload in her Transfers.
     // Alice's id, from the directory as Bob sees it.
     let mut users = bob.users.clone();
@@ -368,7 +401,7 @@ fn script(ui: &Weak<AppWindow>, rt: &tokio::runtime::Handle, bob: &Bob, download
         let top = browser.list(0, 0).await.unwrap().unwrap();
         let names: Vec<String> = top.dirs.iter().map(|d| d.name.clone()).collect();
         let notes = browser.walk(top.dirs.iter().find(|d| d.name == "Mine").unwrap().id).await.unwrap();
-        let id = bob.peer.download_file(&alice_id, None, notes[0].file.clone(), &bob_downloads(alice_dir)).unwrap();
+        let id = bob.peer.download_file(&alice_id, None, Vec::new(), notes[0].file.clone(), &bob_downloads(alice_dir)).unwrap();
         (names, id)
     });
     assert_eq!(names, ["Mine"], "Secret is for buddies");
@@ -415,6 +448,7 @@ fn script(ui: &Weak<AppWindow>, rt: &tokio::runtime::Handle, bob: &Bob, download
     // A new nick reaches the directory.
     open_tab(ui, "Settings");
     type_into(ui, "nick-edit", "alicia".into());
+    on_ui(ui, |ui| ElementHandle::find_by_element_id(ui, "AppWindow::reprovide-box").next().unwrap().invoke_accessible_default_action());
     choose(ui, "theme-box", "Dark");
     wait(ui, "the dark theme", |ui| (ui.get_theme() == 2).then_some(()));
     click(ui, "Save");
@@ -423,6 +457,7 @@ fn script(ui: &Weak<AppWindow>, rt: &tokio::runtime::Handle, bob: &Bob, download
     rt.block_on(async { tokio::time::timeout(SLOW, users.wait_for(|u| u.iter().any(|e| e.profile.nick == "alicia"))).await.expect("bob never saw the new nick").unwrap().len() });
     assert!(std::fs::read_to_string(alice_dir.join("settings.json")).unwrap().contains("\"alicia\""));
     assert!(std::fs::read_to_string(alice_dir.join("settings.json")).unwrap().contains("\"theme\": \"dark\""));
+    assert!(std::fs::read_to_string(alice_dir.join("settings.json")).unwrap().contains("\"reprovide\": false"));
 }
 
 fn bob_downloads(alice_dir: &Path) -> PathBuf {

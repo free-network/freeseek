@@ -28,6 +28,9 @@ pub fn bind(ui: &AppWindow, send: impl Fn(Command) + Clone + 'static) {
     on!(on_search_download, |row| Command::SearchDownload(row));
     on!(on_search_download_folder, |row| Command::SearchDownloadFolder(row));
     on!(on_search_browse, |row| Command::SearchBrowse(row));
+    on!(on_search_link, |row| Command::SearchLink(row));
+    on!(on_browse_link, |row| Command::BrowseLink(row));
+    on!(on_link_close, | | Command::LinkClose);
     on!(on_browse_open, |row| Command::BrowseOpen(row));
     on!(on_browse_up, | | Command::BrowseUp);
     on!(on_browse_crumb, |depth| Command::BrowseCrumb(depth));
@@ -45,6 +48,7 @@ pub fn bind(ui: &AppWindow, send: impl Fn(Command) + Clone + 'static) {
     on!(on_share_add, |name, path, public| Command::ShareAdd { name: name.into(), path: path.into(), public });
     on!(on_share_remove, |row| Command::ShareRemove(row));
     on!(on_share_toggle, |row| Command::ShareToggle(row));
+    on!(on_share_browse, |row| Command::ShareBrowse(row));
     on!(on_shares_rescan, | | Command::SharesRescan);
     let weak = ui.as_weak();
     ui.on_settings_save(move || {
@@ -55,6 +59,7 @@ pub fn bind(ui: &AppWindow, send: impl Fn(Command) + Clone + 'static) {
             slots: ui.get_slots(),
             freenet_url: ui.get_freenet_url().into(),
             theme: Some(ui.get_theme()),
+            reprovide: ui.get_reprovide(),
         }))
     });
 }
@@ -67,6 +72,7 @@ pub fn apply(ui: &AppWindow, update: Update) {
         Update::Search { rows, counts, info } => {
             ui.set_search_rows(list(rows, |r| SearchItem {
                 nick: s(r.nick),
+                others: r.others,
                 initials: s(r.initials),
                 hue: r.hue,
                 folder: s(r.folder),
@@ -81,6 +87,7 @@ pub fn apply(ui: &AppWindow, update: Update) {
         }
         Update::Browse(b) => {
             ui.set_browse_rows(list(b.rows, |r| BrowseItem { name: s(r.name), size: s(r.size), dir: r.dir, kind: s(r.kind) }));
+            ui.set_browse_own(b.own);
             ui.set_browse_user(s(b.user));
             ui.set_browse_nick(s(b.nick));
             ui.set_browse_initials(s(b.initials));
@@ -123,11 +130,13 @@ pub fn apply(ui: &AppWindow, update: Update) {
             ui.set_share_rows(list(rows, |r| ShareItem { name: s(r.name), path: s(r.path), public: r.public }));
             ui.set_share_status(s(status));
         }
+        Update::Link(link) => ui.set_link(s(link)),
         Update::Settings(c) => {
             ui.set_nick(s(c.nick));
             ui.set_download_dir(s(c.download_dir));
             ui.set_slots(c.slots);
             ui.set_freenet_url(s(c.freenet_url));
+            ui.set_reprovide(c.reprovide);
             if let Some(theme) = c.theme {
                 ui.set_theme(theme);
             }

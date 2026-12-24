@@ -2,9 +2,8 @@
 //! Freenet. The window and the daemon both run one. Started once; rtc-node sessions are
 //! re-established when the node restarts.
 
-use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -56,7 +55,7 @@ pub struct Service {
 impl Service {
     pub fn new(index: Arc<Index>, nick: &str, buddies: impl IntoIterator<Item = String>) -> Result<Arc<Service>> {
         let (files, bytes) = index.totals(Access::PUBLIC)?;
-        let settings = Arc::new(Settings { nick: RwLock::new(nick.into()), buddies: RwLock::new(buddies.into_iter().collect::<HashSet<_>>()) });
+        let settings = Arc::new(Settings::new(nick, buddies));
         Ok(Arc::new(Service {
             me: watch::channel(Me { nick: nick.into(), files, bytes }).0,
             index,
@@ -78,6 +77,11 @@ impl Service {
     pub fn set_nick(&self, nick: &str) {
         *self.settings.nick.write().expect("lock") = nick.into();
         self.me.send_modify(|me| me.nick = nick.into());
+    }
+
+    /// Whether to pass on what we download.
+    pub fn set_reprovide(&self, on: bool) {
+        self.settings.reprovide.store(on, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Refreshes what our directory entry says about our shares.

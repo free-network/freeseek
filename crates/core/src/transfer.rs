@@ -7,14 +7,16 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Result};
 use freeseek_types::wire::{self, FileInfo, Get, TransferError, TransferReply, CHUNK};
 use tokio::sync::{watch, Notify};
 
-use crate::index::{Access, Index};
+use crate::index::{unchanged, Access, Index};
+use crate::peer::Peer;
 use crate::rtc::{Channel, Rtc};
+use crate::swarm;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
@@ -44,14 +46,21 @@ pub struct Transfer {
     pub state: State,
     /// Bytes per second, recently.
     pub speed: u64,
+    /// Downloads: how many peers are sending at the moment.
+    pub sources: u32,
     /// Downloads: where the file goes, and how to ask for it again.
     pub request: Option<DownloadRequest>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DownloadRequest {
+    /// Whose listing named the file; empty if it's known by content alone.
     pub peer: String,
     pub hint: Option<String>,
+    /// Others known to have the same content.
+    pub also: Vec<String>,
+    /// The size is only an upper bound (a link's).
+    pub about: bool,
     pub file: FileInfo,
     pub dest: PathBuf,
 }
@@ -79,17 +88,22 @@ impl Transfers {
         self.list.lock().expect("lock").iter().all(|t| !matches!(t.state, State::Active | State::Connecting | State::Queued(_)))
     }
 
-    fn add(&self, t: Transfer) -> u64 {
+    pub(crate) fn add(&self, t: Transfer) -> u64 {
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
         self.list.lock().expect("lock").push(Transfer { id, ..t });
         self.changed.send_modify(|n| *n += 1);
         id
     }
 
-    fn update(&self, id: u64, f: impl FnOnce(&mut Transfer)) {
+    pub(crate) fn update(&self, id: u64, f: impl FnOnce(&mut Transfer)) {
         if let Some(t) = self.list.lock().expect("lock").iter_mut().find(|t| t.id == id) {
             f(t);
         }
+        self.changed.send_modify(|n| *n += 1);
+    }
+
+    pub(crate) fn remove(&self, id: u64) {
+        self.list.lock().expect("lock").retain(|t| t.id != id);
         self.changed.send_modify(|n| *n += 1);
     }
 
@@ -114,18 +128,18 @@ impl Transfers {
 }
 
 /// Measures speed over the last second or so.
-struct Meter {
+pub(crate) struct Meter {
     since: Instant,
     bytes: u64,
 }
 
 impl Meter {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Meter { since: Instant::now(), bytes: 0 }
     }
 
     /// Adds `n` bytes; returns the speed once a second has passed.
-    fn add(&mut self, n: u64) -> Option<u64> {
+    pub(crate) fn add(&mut self, n: u64) -> Option<u64> {
         self.bytes += n;
         let elapsed = self.since.elapsed();
         (elapsed >= Duration::from_secs(1)).then(|| {
@@ -157,7 +171,7 @@ impl Uploads {
 
     /// Waits for a slot, telling `position` our place whenever it changes. The slot frees when
     /// the returned guard drops; leaving early (the future dropped) leaves the queue.
-    async fn slot<'a>(self: &Arc<Self>, mut position: impl FnMut(u32) -> futures_util::future::BoxFuture<'a, ()>) -> SlotGuard {
+    pub(crate) async fn slot<'a>(self: &Arc<Self>, mut position: impl FnMut(u32) -> futures_util::future::BoxFuture<'a, ()>) -> SlotGuard {
         let ticket = self.next.fetch_add(1, Ordering::Relaxed);
         self.state.lock().expect("lock").1.push_back(ticket);
         let mut leave = Leave { uploads: self.clone(), ticket, taken: false };
@@ -203,17 +217,13 @@ impl Drop for Leave {
     }
 }
 
-struct SlotGuard(Arc<Uploads>);
+pub(crate) struct SlotGuard(Arc<Uploads>);
 
 impl Drop for SlotGuard {
     fn drop(&mut self) {
         self.0.state.lock().expect("lock").0 -= 1;
         self.0.moved.notify_waiters();
     }
-}
-
-fn mtime_secs(meta: &std::fs::Metadata) -> u64 {
-    meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs())
 }
 
 /// Serves one transfer channel: one `Get`, then the file.
@@ -223,15 +233,15 @@ pub async fn upload(mut ch: Channel, index: Arc<Index>, access: Access, uploads:
     let refuse = |e: TransferError| wire::encode(&TransferReply::Error(e));
     let resolved = tokio::task::spawn_blocking({
         let index = index.clone();
-        move || index.resolve(file, access)
+        // Whether everyone may have it goes along: a downloader may pass on only that.
+        move || Ok::<_, crate::index::Error>(index.resolve(file, access)?.zip(Some(index.resolve(file, Access::PUBLIC)?.is_none())))
     })
     .await??;
-    let Some((path, size, mtime)) = resolved else {
+    let Some(((path, size, mtime), restricted)) = resolved else {
         ch.send(&refuse(TransferError::NotFound)).await?;
         return ch.close().await;
     };
-    let meta = std::fs::metadata(&path);
-    if !meta.as_ref().is_ok_and(|m| m.len() == size && mtime_secs(m) == mtime) {
+    if !unchanged(&path, size, mtime) {
         ch.send(&refuse(TransferError::Changed)).await?;
         return ch.close().await;
     }
@@ -249,6 +259,7 @@ pub async fn upload(mut ch: Channel, index: Arc<Index>, access: Access, uploads:
         done: offset,
         state: State::Connecting,
         speed: 0,
+        sources: 0,
         request: None,
     });
     let result = async {
@@ -266,7 +277,7 @@ pub async fn upload(mut ch: Channel, index: Arc<Index>, access: Access, uploads:
             })
             .await;
         transfers.update(id, |t| t.state = State::Active);
-        ch.send(&wire::encode(&TransferReply::Start { size })).await?;
+        ch.send(&wire::encode_with(&TransferReply::Start { size }, &restricted)).await?;
         let mut file = std::fs::File::open(&path)?;
         file.seek(SeekFrom::Start(offset))?;
         let (mut sent, mut meter, mut buf) = (offset, Meter::new(), vec![0u8; CHUNK]);
@@ -304,7 +315,8 @@ pub fn part_path(dest: &Path) -> PathBuf {
 }
 
 /// Starts downloading `request` in the background; returns its transfer id.
-pub fn download(rtc: Rtc, transfers: Arc<Transfers>, request: DownloadRequest) -> u64 {
+pub fn download(peer: &Arc<Peer>, request: DownloadRequest) -> u64 {
+    let transfers = peer.transfers.clone();
     let id = transfers.add(Transfer {
         id: 0,
         direction: Direction::Download,
@@ -314,25 +326,31 @@ pub fn download(rtc: Rtc, transfers: Arc<Transfers>, request: DownloadRequest) -
         done: 0,
         state: State::Connecting,
         speed: 0,
+        sources: 0,
         request: Some(request.clone()),
     });
-    let shared = transfers.clone();
+    let (peer, shared) = (peer.clone(), transfers.clone());
     let task = tokio::spawn(async move {
+        // Known by content: from everyone who has it. Else from this one peer.
+        let fetch = async || match request.file.cid {
+            Some(cid) => swarm::fetch(&peer, id, &request, cid).await,
+            None => fetch(&peer, id, &request).await,
+        };
         // A connection that drops mid-transfer (the network changed, a relay went away) is
         // worth a few more tries, each resuming from the .part file; a refusal isn't.
-        let mut result = fetch(&rtc, &shared, id, &request).await;
+        let mut result = fetch().await;
         for wait in RETRIES {
             let Err(Fail::Retry(e)) = &result else { break };
             tracing::info!(error = %e, "download broke off; trying again in {wait:?}");
             shared.update(id, |t| (t.state, t.speed) = (State::Connecting, 0));
             tokio::time::sleep(wait).await;
-            result = fetch(&rtc, &shared, id, &request).await;
+            result = fetch().await;
         }
         shared.update(id, |t| {
-            t.speed = 0;
+            (t.speed, t.sources) = (0, 0);
             t.state = match result {
                 Ok(()) => State::Done,
-                Err(Fail::Retry(e) | Fail::Final(e)) => State::Failed(e.to_string()),
+                Err(Fail::Retry(e) | Fail::Final(e)) => State::Failed(format!("{e:#}")),
             }
         });
         shared.tasks.lock().expect("lock").remove(&id);
@@ -342,17 +360,17 @@ pub fn download(rtc: Rtc, transfers: Arc<Transfers>, request: DownloadRequest) -
 }
 
 /// Asks for a failed or cancelled download again (it resumes from its `.part` file).
-pub fn retry(rtc: Rtc, transfers: Arc<Transfers>, id: u64) -> Option<u64> {
-    let request = transfers.snapshot().into_iter().find(|t| t.id == id)?.request?;
-    transfers.list.lock().expect("lock").retain(|t| t.id != id);
-    Some(download(rtc, transfers, request))
+pub fn retry(peer: &Arc<Peer>, id: u64) -> Option<u64> {
+    let request = peer.transfers.snapshot().into_iter().find(|t| t.id == id)?.request?;
+    peer.transfers.remove(id);
+    Some(download(peer, request))
 }
 
 /// Waits before each retry of a download that broke off.
-const RETRIES: [Duration; 3] = [Duration::from_secs(2), Duration::from_secs(5), Duration::from_secs(15)];
+pub(crate) const RETRIES: [Duration; 3] = [Duration::from_secs(2), Duration::from_secs(5), Duration::from_secs(15)];
 
 /// Why a download stopped: worth another try, or not.
-enum Fail {
+pub(crate) enum Fail {
     Retry(anyhow::Error),
     Final(anyhow::Error),
 }
@@ -369,7 +387,8 @@ macro_rules! refuse {
     };
 }
 
-async fn fetch(rtc: &Rtc, transfers: &Transfers, id: u64, request: &DownloadRequest) -> std::result::Result<(), Fail> {
+async fn fetch(peer: &Arc<Peer>, id: u64, request: &DownloadRequest) -> std::result::Result<(), Fail> {
+    let (rtc, transfers): (&Rtc, &Transfers) = (&peer.rtc, &peer.transfers);
     let size = request.file.size;
     if std::fs::metadata(&request.dest).is_ok_and(|m| m.len() == size) {
         transfers.update(id, |t| t.done = size);
@@ -390,15 +409,17 @@ async fn fetch(rtc: &Rtc, transfers: &Transfers, id: u64, request: &DownloadRequ
 
     let mut ch = rtc.open(&request.peer, wire::TRANSFER, request.hint.as_deref()).await?;
     ch.send(&wire::encode(&Get { file: request.file.id, offset })).await?;
-    loop {
+    // An uploader that doesn't say may be sharing with buddies only.
+    let restricted = loop {
         let reply = ch.recv().await?.ok_or_else(|| anyhow!("the uploader closed the transfer"))?;
-        match wire::decode::<TransferReply>(&reply)? {
+        let (reply, restricted) = wire::decode_with::<TransferReply, bool>(&reply)?;
+        match reply {
             TransferReply::Queued { position } => transfers.update(id, |t| t.state = State::Queued(position)),
             TransferReply::Start { size: theirs } if theirs != size => refuse!("the file changed: {theirs} bytes, not {size}"),
-            TransferReply::Start { .. } => break,
+            TransferReply::Start { .. } => break restricted.unwrap_or(true),
             TransferReply::Error(e) => refuse!("the uploader refused: {e:?}"),
         }
-    }
+    };
     transfers.update(id, |t| t.state = State::Active);
     let (mut got, mut meter) = (offset, Meter::new());
     while got < size {
@@ -416,9 +437,13 @@ async fn fetch(rtc: &Rtc, transfers: &Transfers, id: u64, request: &DownloadRequ
             }
         });
     }
+    let _ = ch.close().await;
     out.sync_all()?;
     drop(out);
     std::fs::rename(&part, &request.dest)?;
+    if !restricted {
+        swarm::provide_unhashed(peer, &request.dest);
+    }
     Ok(())
 }
 

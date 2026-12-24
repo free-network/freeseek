@@ -3,7 +3,7 @@
 //! one in its process; `freeseekd` drives one for browsers over a WebSocket. Settings and shares
 //! are stored by the [`Host`]: settings.json and the index for the app, the TOML for the daemon.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -11,10 +11,11 @@ use std::time::Duration;
 use anyhow::{Result, anyhow, bail};
 use freeseek_types::directory::Entry;
 use freeseek_types::ui::{self, Command, Update};
-use freeseek_types::wire::{DirInfo, FileInfo, Hit};
+use freeseek_types::wire::{Cid, DirInfo, FileInfo, Hit};
 use tokio::sync::broadcast;
 
 use crate::index::{Access, Root};
+use crate::link::{self, Link};
 use crate::peer::{Browser, Search};
 use crate::rtc::client::peer_of_key;
 use crate::service::Service;
@@ -90,6 +91,21 @@ fn hue(name: &str) -> i32 {
     name.bytes().map(i32::from).sum::<i32>() % 4
 }
 
+/// Positions of the same content together, in order of first appearance; what has no content id
+/// stays by itself.
+fn group(cids: impl Iterator<Item = Option<Cid>>) -> Vec<Vec<usize>> {
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    let mut by_cid: HashMap<Cid, usize> = HashMap::new();
+    for (i, cid) in cids.enumerate() {
+        let at = cid.map_or(groups.len(), |cid| *by_cid.entry(cid).or_insert(groups.len()));
+        match groups.get_mut(at) {
+            Some(same) => same.push(i),
+            None => groups.push(vec![i]),
+        }
+    }
+    groups
+}
+
 struct SearchRow {
     peer: String,
     nick: String,
@@ -118,14 +134,16 @@ struct ViewState {
     /// The search filter: all, audio, video or other; and free slots only.
     search_kind: String,
     search_free: bool,
-    /// Indexes into `search` of the rows shown, in order.
-    search_shown: Vec<usize>,
+    /// The rows shown, in order: indexes into `search` of the same file from everyone who has it.
+    search_shown: Vec<Vec<usize>>,
     current: Option<Search>,
     browse: BrowseState,
     /// Ids of the transfers shown, in order; and which: 0 all, 1 downloads, 2 uploads.
     transfers: Vec<u64>,
     transfer_filter: i32,
     users: Vec<Entry>,
+    /// The Shares page shows a message, not the totals.
+    shares_note: bool,
     room: String,
     room_task: Option<tokio::task::JoinHandle<()>>,
 }
@@ -185,6 +203,9 @@ impl View {
     }
 
     fn nick_of(&self, peer: &str) -> String {
+        if self.svc.peer().is_some_and(|p| p.rtc.peer_id() == peer) {
+            return self.svc.settings.nick.read().expect("lock").clone();
+        }
         self.svc.users.borrow().iter().find(|e| peer_of_key(&e.key) == peer).map_or_else(|| peer.chars().take(12).collect(), |e| e.profile.nick.clone())
     }
 
@@ -194,39 +215,49 @@ impl View {
 
     fn show_search(&self) {
         let mut state = self.state.lock().expect("lock");
-        let wanted = |r: &SearchRow, filter: &str| {
-            let k = kind(&r.hit.file.name);
-            match filter {
-                "audio" => k == "audio",
-                "video" => k == "video",
-                "other" => k != "audio" && k != "video",
-                _ => true,
-            }
+        // The same content is one row, whoever has it.
+        let groups = group(state.search.iter().map(|r| r.hit.file.cid));
+        let slots = |g: &[usize]| {
+            let each: HashMap<&str, u32> = g.iter().map(|&i| (state.search[i].peer.as_str(), state.search[i].free_slots)).collect();
+            (each.len(), each.values().sum::<u32>())
         };
         let free = state.search_free;
-        let count = |f: &str| state.search.iter().filter(|r| wanted(r, f) && (!free || r.free_slots > 0)).count() as i32;
+        let wanted = |g: &[usize], filter: &str| {
+            let k = kind(&state.search[g[0]].hit.file.name);
+            (!free || slots(g).1 > 0)
+                && match filter {
+                    "audio" => k == "audio",
+                    "video" => k == "video",
+                    "other" => k != "audio" && k != "video",
+                    _ => true,
+                }
+        };
+        let count = |f: &str| groups.iter().filter(|g| wanted(g, f)).count() as i32;
         let counts = ui::SearchCounts { all: count("all"), audio: count("audio"), video: count("video"), other: count("other") };
-        let shown: Vec<usize> = (0..state.search.len()).filter(|&i| wanted(&state.search[i], &state.search_kind) && (!free || state.search[i].free_slots > 0)).collect();
+        let info_files = groups.len();
+        let shown: Vec<Vec<usize>> = groups.iter().filter(|g| wanted(g, &state.search_kind)).cloned().collect();
         let buddies = self.svc.settings.buddies.read().expect("lock").clone();
         let rows = shown
             .iter()
-            .map(|&i| {
-                let r = &state.search[i];
+            .map(|g| {
+                let r = &state.search[g[0]];
+                let (people, slots) = slots(g);
                 ui::SearchItem {
                     nick: r.nick.clone(),
+                    others: people as i32 - 1,
                     initials: initials(&r.nick),
                     hue: hue(&r.peer),
                     folder: r.hit.path.clone(),
                     name: r.hit.file.name.clone(),
                     size: size(r.hit.file.size),
-                    slots: r.free_slots as i32,
+                    slots: slots as i32,
                     kind: kind(&r.hit.file.name).into(),
                     buddy: buddies.contains(&r.peer),
                 }
             })
             .collect();
         let users: HashSet<&str> = state.search.iter().map(|r| r.peer.as_str()).collect();
-        let info = if state.search.is_empty() { String::new() } else { format!("{} files from {} people", state.search.len(), users.len()) };
+        let info = if state.search.is_empty() { String::new() } else { format!("{info_files} files from {} people", users.len()) };
         state.search_shown = shown;
         drop(state);
         self.emit(Update::Search { rows, counts, info });
@@ -246,7 +277,9 @@ impl View {
         let nick = if b.peer.is_empty() { String::new() } else { self.nick_of(&b.peer) };
         let entry = self.svc.users.borrow().iter().find(|e| peer_of_key(&e.key) == b.peer).cloned();
         let path = b.stack.last().map(|(_, p)| p.clone()).unwrap_or_default();
+        let own = self.svc.peer().is_some_and(|p| p.rtc.peer_id() == b.peer);
         let browse = ui::Browse {
+            own,
             user: if b.peer.is_empty() { String::new() } else { format!("{nick} ({})", b.peer) },
             initials: initials(&nick),
             hue: hue(&b.peer),
@@ -323,7 +356,12 @@ impl View {
                 let upload = t.direction == Direction::Upload;
                 ui::TransferItem {
                     upload,
-                    nick: self.nick_of(&t.peer),
+                    nick: match (t.peer.is_empty(), t.sources) {
+                        (true, 0) => "whoever has it".into(),
+                        (true, n) => format!("{n} people"),
+                        (false, n) if n > 1 => format!("{} and {} more", self.nick_of(&t.peer), n - 1),
+                        _ => self.nick_of(&t.peer),
+                    },
                     name: t.name.clone(),
                     kind: kind(&t.name).into(),
                     progress: if t.size == 0 { 1.0 } else { t.done as f32 / t.size as f32 },
@@ -375,7 +413,11 @@ impl View {
         let roots = self.svc.index.roots().unwrap_or_default();
         let rows = roots.iter().map(|r| ui::ShareItem { name: r.name.clone(), path: r.path.display().to_string(), public: r.public }).collect();
         let (files, bytes) = self.svc.index.totals(Access::ALL).unwrap_or_default();
-        let status = status.unwrap_or_else(|| format!("{files} files, {} shared", size(bytes)));
+        self.state.lock().expect("lock").shares_note = status.is_some();
+        let status = status.unwrap_or_else(|| match *self.svc.index.unhashed().borrow() {
+            0 => format!("{files} files, {} shared", size(bytes)),
+            n => format!("{files} files, {} shared · {n} still to hash", size(bytes)),
+        });
         self.emit(Update::Shares { rows, status });
     }
 
@@ -405,6 +447,15 @@ impl View {
                     return;
                 }
                 tokio::time::sleep(Duration::from_millis(250)).await; // at most 4 updates a second
+            }
+        });
+        let v = self.clone();
+        self.rt.spawn(async move {
+            let mut unhashed = v.svc.index.unhashed();
+            while unhashed.changed().await.is_ok() {
+                if !v.state.lock().expect("lock").shares_note {
+                    v.show_shares(None);
+                }
             }
         });
         let v = self.clone();
@@ -439,10 +490,60 @@ impl View {
         });
     }
 
-    fn search_row(&self, row: i32) -> Result<(String, Hit)> {
+    /// A row's file as its first peer has it, and the other peers with the same content.
+    fn search_row(&self, row: i32) -> Result<(String, Hit, Vec<String>)> {
         let state = self.state.lock().expect("lock");
-        let r = state.search_shown.get(row as usize).and_then(|&i| state.search.get(i)).ok_or_else(|| anyhow!("pick a file"))?;
-        Ok((r.peer.clone(), r.hit.clone()))
+        let rows = state.search_shown.get(row as usize).ok_or_else(|| anyhow!("pick a file"))?;
+        let mut rows = rows.iter().filter_map(|&i| state.search.get(i));
+        let first = rows.next().ok_or_else(|| anyhow!("pick a file"))?;
+        Ok((first.peer.clone(), first.hit.clone(), rows.map(|r| r.peer.clone()).filter(|p| *p != first.peer).collect()))
+    }
+
+    fn show_link(&self, link: &Link) {
+        self.emit(Update::Link(link.to_string()));
+    }
+
+    /// Downloads what a `freeseek:` link leads to.
+    async fn open_link(self: Arc<Self>, text: String) -> Result<()> {
+        let link: Link = text.parse()?;
+        let peer = self.online()?;
+        self.status(if link.folder { format!("Looking for someone who has {}…", link.name) } else { format!("Downloading {}…", link.name) });
+        self.emit(Update::Tab(2));
+        let opened = peer.open_link(&link, &self.host.download_dir()).await?;
+        if link.folder {
+            self.queued(opened.ids.len(), opened.skipped, &link.name);
+        }
+        Ok(())
+    }
+
+    fn queued(&self, files: usize, skipped: usize, name: &str) {
+        self.status(format!("Queued {files} files from {name}{}", if skipped > 0 { format!(" ({skipped} with unsafe names skipped)") } else { String::new() }));
+    }
+
+    /// Makes the link to a folder of the user being browsed (or of ours).
+    async fn link_folder(self: Arc<Self>, dir: DirInfo) -> Result<()> {
+        self.status(format!("Making a link to {}…", dir.name));
+        let peer = self.online()?;
+        let own = self.state.lock().expect("lock").browse.peer == peer.rtc.peer_id();
+        let (entries, restricted) = {
+            let mut browser = self.browser.lock().await;
+            let browser = browser.as_mut().ok_or_else(|| anyhow!("not browsing anyone"))?;
+            (browser.walk(dir.id).await?, browser.restricted)
+        };
+        if restricted && !own {
+            bail!("{} is shared with buddies only: ask its owner for a link", dir.name);
+        }
+        let index = self.svc.index.clone();
+        let link = tokio::task::spawn_blocking(move || {
+            let (link, nodes) = link::folder(&dir.name, entries)?;
+            let root = if own { index.root_of(dir.id)? } else { None };
+            index.store_nodes(&nodes, root, true)?;
+            anyhow::Ok(link)
+        })
+        .await??;
+        self.show_link(&link);
+        self.status(if restricted { format!("Link to {} ready: only your buddies can open it.", link.name) } else { format!("Link to {} ready.", link.name) });
+        Ok(())
     }
 
     fn browse_dir(&self, f: impl FnOnce(&mut BrowseState) -> u64) -> u64 {
@@ -453,6 +554,7 @@ impl View {
     pub fn handle(self: &Arc<Self>, command: Command) {
         let _runtime = self.rt.enter(); // some of it spawns
         match command {
+            Command::Search(text) if text.trim().starts_with(link::SCHEME) => self.spawn(move |v| v.open_link(text)),
             Command::Search(query) => self.spawn(move |v| async move {
                 let peer = v.online()?;
                 let mut search = peer.search(&query).await?;
@@ -495,21 +597,46 @@ impl View {
                 self.show_search();
             }
             Command::SearchDownload(row) => self.spawn(move |v| async move {
-                let (peer, hit) = v.search_row(row)?;
-                v.online()?.download_file(&peer, v.hint_of(&peer).as_deref(), hit.file, &v.host.download_dir())?;
+                let (peer, hit, also) = v.search_row(row)?;
+                v.online()?.download_file(&peer, v.hint_of(&peer).as_deref(), also, hit.file, &v.host.download_dir())?;
                 Ok(())
             }),
             Command::SearchDownloadFolder(row) => self.spawn(move |v| async move {
-                let (peer, hit) = v.search_row(row)?;
+                let (peer, hit, _) = v.search_row(row)?;
                 let name = hit.path.rsplit('/').next().unwrap_or("folder").to_owned();
                 let (ids, skipped) = v.online()?.download_folder(&peer, v.hint_of(&peer).as_deref(), hit.dir, &name, &v.host.download_dir()).await?;
-                v.status(format!("Queued {} files from {name}{}", ids.len(), if skipped > 0 { format!(" ({skipped} with unsafe names skipped)") } else { String::new() }));
+                v.queued(ids.len(), skipped, &name);
                 Ok(())
             }),
             Command::SearchBrowse(row) => self.spawn(move |v| async move {
-                let (peer, _) = v.search_row(row)?;
+                let (peer, ..) = v.search_row(row)?;
                 v.browse(peer).await
             }),
+            Command::SearchLink(row) => self.spawn(move |v| async move {
+                let (_, hit, _) = v.search_row(row)?;
+                v.show_link(&link::file(&hit.file)?);
+                Ok(())
+            }),
+            Command::BrowseLink(row) => self.spawn(move |v| async move {
+                let dir = {
+                    let state = v.state.lock().expect("lock");
+                    match state.browse.items.get(row as usize) {
+                        Some(BrowseEntry::Dir(d)) => Some(d.clone()),
+                        Some(BrowseEntry::File(f)) => {
+                            let link = link::file(f)?;
+                            drop(state);
+                            v.show_link(&link);
+                            None
+                        }
+                        None => bail!("pick something"),
+                    }
+                };
+                match dir {
+                    Some(dir) => v.link_folder(dir).await,
+                    None => Ok(()),
+                }
+            }),
+            Command::LinkClose => self.emit(Update::Link(String::new())),
             Command::BrowseOpen(row) => {
                 let dir = {
                     let mut state = self.state.lock().expect("lock");
@@ -564,7 +691,7 @@ impl View {
                 };
                 let p = v.online()?;
                 match item {
-                    BrowseEntry::File(f) => drop(p.download_file(&peer, hint.as_deref(), f, &v.host.download_dir())?),
+                    BrowseEntry::File(f) => drop(p.download_file(&peer, hint.as_deref(), Vec::new(), f, &v.host.download_dir())?),
                     BrowseEntry::Dir(d) => {
                         let (ids, _) = p.download_folder(&peer, hint.as_deref(), d.id, &d.name, &v.host.download_dir()).await?;
                         v.status(format!("Queued {} files from {}", ids.len(), d.name));
@@ -595,7 +722,7 @@ impl View {
             Command::TransferRetry(row) => {
                 let id = self.state.lock().expect("lock").transfers.get(row as usize).copied();
                 if let (Some(id), Some(peer)) = (id, self.svc.peer()) {
-                    transfer::retry(peer.rtc.clone(), self.svc.transfers.clone(), id);
+                    transfer::retry(&peer, id);
                 }
             }
             Command::TransfersClear => self.svc.transfers.clear_finished(),
@@ -688,6 +815,17 @@ impl View {
             }
             Command::ShareRemove(row) => self.with_share(row, |host, root| host.remove_share(root)),
             Command::ShareToggle(row) => self.with_share(row, |host, root| host.set_share_public(root, !root.public)),
+            Command::ShareBrowse(row) => self.spawn(move |v| async move {
+                let name = v.svc.index.roots()?.get(row as usize).map(|r| r.name.clone()).ok_or_else(|| anyhow!("pick a share"))?;
+                let me = v.online()?.rtc.peer_id();
+                v.clone().browse(me).await?;
+                let share = v.browse_dir(|b| {
+                    let dir = b.items.iter().find_map(|item| if let BrowseEntry::Dir(d) = item { (d.name == name).then_some(d.id) } else { None });
+                    b.stack.extend(dir.map(|id| (id, name)));
+                    dir.unwrap_or(0)
+                });
+                v.load_dir(share, 0).await
+            }),
             Command::SharesRescan => self.rescan(None),
             Command::SettingsSave(settings) => {
                 let message = match self.host.save_settings(settings) {
@@ -723,6 +861,12 @@ mod tests {
         assert_eq!(eta(1001, 10), "1:41");
         assert_eq!(eta(7200 * 10, 10), "2 h 00 min");
         assert_eq!(eta(u64::MAX, 1), "∞");
+    }
+
+    #[test]
+    fn results_with_the_same_content_are_one_row() {
+        let cid = |n| Some(Cid { codec: freeseek_types::wire::Codec::Raw, hash: [n; 32] });
+        assert_eq!(group([cid(1), None, cid(2), cid(1), None, cid(1)].into_iter()), [vec![0, 3, 5], vec![1], vec![2], vec![4]]);
     }
 
     #[test]

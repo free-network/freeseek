@@ -20,6 +20,7 @@ pub const NETWORK: &str = "freeseek/1";
 pub const DIRECTORY_DOMAIN: &str = "/freeseek/directory/1";
 pub const ROOM_DOMAIN: &str = "/freeseek/room/1";
 pub const SEARCH_DOMAIN: &str = "/freeseek/search/1";
+pub const WHO_DOMAIN: &str = "/freeseek/who-has/1";
 
 /// A raw ed25519 public key: what an ed25519 `PeerId` inlines.
 pub type PublicKey = [u8; 32];

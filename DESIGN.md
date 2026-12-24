@@ -14,6 +14,8 @@ macOS, Windows and Android. Freenet finds people; libp2p-rtc moves the data.
 | Content ids | IPFS UnixFS ids with BLAKE3, hashed in the background | `crates/core/src/dag.rs`, `hash.rs` |
 | Search | signed query flooded on a libp2p-rtc app topic, results on a channel back | `crates/core/src/peer.rs` |
 | Browse, transfers | libp2p-rtc message channels | `crates/core/src/peer.rs`, `transfer.rs` |
+| Links | `freeseek:<cid>?name=…&size=…[&type=folder]` | `crates/core/src/link.rs` |
+| Swarms | blocks of a file from everyone who has it, checked by content id, and passed on | `crates/core/src/swarm.rs` |
 | The node | rtc-node from libp2p-rtc's nightly release, driven over its v3 WebSocket API | `crates/core/src/rtc/` |
 | View logic | rows ready to show, filters and every action, as `Command`s in and `Update`s out (`freeseek_types::ui`, serde); settings and shares stored by a `Host` (the app: settings.json and the index) | `crates/core/src/view.rs` |
 | UI | Slint, drawing what the view logic says (`crates/app/src/glue.rs`: callbacks → commands, updates → properties); tokio runtime beside the UI thread. Sidebar + pages of typed rows (`ui/app.slint`), own widgets (`ui/widgets.slint`), SVG icons and Space Grotesk (OFL) bundled. Logo: the mesh lens, a magnifier holding three linked peers (`ui/icons/logo.svg`, window icon `app.svg`, Android `ic_launcher`/`ic_mark`). Theme (`ui/theme.slint`): blue/white/grey, dark or light from the style's palette, which follows the system (live) unless Settings forces one (`theme` in settings.json). Below 820 px wide the sidebar shows icons only and rows drop columns | `crates/app/` |
@@ -101,13 +103,58 @@ a loaded machine; browsing stays in milliseconds, search in tens to hundreds of 
 | `/freeseek/browse/1` | `List{dir, offset}` → `DirPage`; `Walk{dir, offset}` → files under it |
 | topic `/freeseek/search/1` | `SignedQuery{query, sig}`: text, searcher's PeerId and hint, time |
 | `/freeseek/results/1` | the answering peer opens it to the searcher: `Results` batches |
-| `/freeseek/transfer/1` | `Get{file, offset}` → `Queued{position}`… `Start{size}`, chunks, close |
+| `/freeseek/transfer/1` | `Get{file, offset}` → `Queued{position}`… `Start{size}`, chunks, close: a file without a content id (yet), from one peer |
+| `/freeseek/blocks/1` | `Have{cid}` → size, buddies-only or not, which blocks; `Leaves{from}` → leaf hashes; `Turn` → `Queued{position}`… `Ready`, then `Want{blocks}` (up to 16) → the blocks; `Nodes{cids}` → nodes of linked folders |
+| topic `/freeseek/who-has/1` | `SignedWho{who, sig}`: up to 500 content ids, asker's PeerId and hint, time |
+| `/freeseek/providers/1` | a peer that has some of them opens it to the asker: which |
 
-Answering peers check a query's signature (searcher's node, domain `/freeseek/search/1`), age
-(5 min) and per-peer rate (20/min) before searching, so nobody can make peers send results (and
+Answering peers check a query's signature (searcher's node, domain `/freeseek/search/1`, or
+`/freeseek/who-has/1`), age (5 min) and per-peer rate (20/min on each topic) before searching, so nobody can make peers send results (and
 open connections) to someone who didn't ask. Uploads take one of N slots in arrival order; the
 rest hear their place in the queue. Downloads write `<name>.part` and resume from its length; one
 that breaks off on the network tries again (after 2, 5 and 15 s), one the uploader refuses doesn't.
+A channel dropped without closing it is reset, so a cancelled download gives its slot back.
+
+## Swarms
+
+A download whose content id is known (`swarm.rs`) takes blocks from up to 8 peers at once: those
+whose listings named the file, then whoever answers "who has". It needs one of them to send the leaf
+hashes; rebuilding the tree from those and the size must give the content id, and from then on each
+block is checked as it arrives. A peer that sends a wrong block is dropped and the block asked of
+another. Blocks go to `<name>.parts` in any order; there's no block map on disk: a resumed download
+hashes what the file holds (a `.part` from before the file had an id is taken over).
+
+- **Turns.** An uploader's slot serves one turn of up to 16 blocks, then the peer queues again, so
+  nobody holds a slot for a whole large file. The downloader says which blocks only when its turn
+  comes; a block asked of one peer more than 10 s ago may be asked of another.
+- **Who has.** Asked once a source said the file is for everyone, or none could be reached; again
+  every minute while the download runs. Queries go out at most every 5 s with many ids each (a
+  folder is one or a few). They are signed and flooded: online peers can see which hashes we want.
+- **Passing on.** On by default (`reprovide`). A running download serves the blocks it has; a
+  finished one is kept in the index (`provided`) and served while it's there unchanged. Passed-on
+  files answer to their exact content id only: they aren't in search, browsing or our totals. What
+  came without an id is hashed when done and passed on then.
+- **Buddies.** Files found only in shares for buddies are served to buddies marked restricted:
+  a client that gets one never asks the network for it nor passes it on. Honest clients only; a
+  modified one can leak it. An uploader too old to say counts as restricted.
+- **Finding each other.** A peer that asks us for a file we're downloading becomes a source for us
+  too. One that asks before we know the file's leaf hashes waits up to 10 s for us to learn them.
+- An uploader checks each block as it reads it: a file that rotted loses its id and is hashed again.
+
+## Links
+
+A link names content, no peer: opening one (pasted into the search field) asks who has it. A file's
+link is its id. A folder's leads to its UnixFS node; making the link walks the folder (every file
+must be hashed), builds the nodes and keeps them in the index (`nodes`), where whoever made or opened
+the link serves them (openers only with `reprovide` on). It's the folder as it was then. Files
+under it download as swarms of their own; names are checked like any a peer sends, and depth (64)
+and entries (200 000) are limited.
+
+Nodes of our own shares go with the share: a buddies-only share's links open for buddies only, who
+don't pass the nodes on. Folders in others' buddies-only shares can't be linked. Search and Browse
+rows have a link button, and Shares opens our own shares in Browse (`Browser` over our index) to
+link from there. Search shows the same content from several people as one row; downloading it starts
+with all of them.
 
 ## Freenet
 
@@ -172,7 +219,8 @@ files: `freeseek[d]-{linux-x86_64,macos-aarch64,windows-x86_64[.exe]}`, the debu
 
 - The directory can be flooded with Sybil entries for a week; proof-of-work per entry or
   sharding by PeerId prefix when that happens.
-- Files are identified by name and size, not content hash: no multi-source downloads.
+- Uploads are first come, first served: no credit for those who share, no per-peer limit.
+- Swarms pick blocks at random, not rarest first.
 - The 30 s refetch moves whole states: fine for thousands of directory entries, not for the 10 000
   cap on a slow link. Sync by summary and delta (the contract has both) when that matters.
 - Upload slots and the Freenet URL apply on restart.
@@ -186,6 +234,9 @@ real nodes, and the core end-to-end test: two peers with their own rtc-nodes and
 browse, download a file (resuming) and folders recursively through one upload slot, and see
 buddies-only shares once allowed (`crates/core/tests/e2e.rs`).
 
+- `tests/swarm.rs`: a file from two peers at once; then, with both gone, from one who only
+  downloaded it; two downloads swapping halves while the only full copy is stuck; a rotten copy left
+  out; buddies-only files not passed on; folder links made, opened and refused.
 - `tests/daemon.rs`: a daemon shares from its TOML to a second peer (public only), then a reload
   swaps shares, makes the peer a buddy and renames it; a broken config changes nothing.
   Its web UI turns a wrong password away, then sends the view, saves settings and adds and
@@ -201,7 +252,7 @@ With the `freenet` binary (CI's `freenet` job installs Freenet's release):
   accessible role and label) through `i-slint-backend-testing`, and reads the pages' row models. It
   covers Users (the peer from the directory), Browse (shares, folders, paging 1 200 files with
   More, Up, the path crumbs), Search (and its type filter), downloading a file and a whole folder (bytes checked on disk), Transfers
-  (done, Clear finished), Shares (public and buddies-only, typed in), an upload to the peer,
+  (done, Clear finished), a folder link copied, pasted and downloaded, Shares (public and buddies-only, typed in), a link to our own folder that the peer opens, an upload to the peer,
   making it a buddy (it then sees the buddies-only share; saved to settings.json), Rooms both ways,
   a nick change reaching the peer's directory, and the Dark theme chosen in the combobox and saved.
 

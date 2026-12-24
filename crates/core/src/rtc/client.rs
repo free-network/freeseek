@@ -5,7 +5,7 @@
 //! for a node freeseek didn't start, the `ui` challenge asks the user on the node's page.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -100,6 +100,20 @@ pub struct Channel {
     rx: mpsc::UnboundedReceiver<ChanEvent>,
     unreturned: u32,
     done: bool,
+    /// We closed or reset it.
+    closed: AtomicBool,
+}
+
+/// A channel dropped without [`Channel::close`] (its task was cancelled, or failed) is reset, so
+/// the peer doesn't wait for us.
+impl Drop for Channel {
+    fn drop(&mut self) {
+        // The credit closes with the channel: its number may be another channel's by now.
+        if !*self.closed.get_mut() && !self.credit.is_closed() {
+            let id = self.rtc.0.next_id.fetch_add(1, Ordering::Relaxed);
+            let _ = self.rtc.0.out.send(Message::Text(json!({ "id": id, "op": "reset", "ch": self.ch }).to_string().into()));
+        }
+    }
 }
 
 /// How a session authenticates.
@@ -244,16 +258,23 @@ impl Rtc {
 
     /// Opens a channel to `peer` on `protocol`; `hint` speeds up the first connection.
     pub async fn open(&self, peer: &str, protocol: &str, hint: Option<&str>) -> Result<Channel> {
-        let ok = self.request("open", json!({ "peer": peer, "protocol": protocol, "hint": hint, "purpose": "freeseek" })).await?;
-        let ch = ok["ch"].as_u64().ok_or_else(|| anyhow!("open replied without a channel: {ok}"))? as u32;
-        Ok(self.channel(ch, peer.into()))
+        let (rtc, peer) = (self.clone(), peer.to_owned());
+        let params = json!({ "peer": peer, "protocol": protocol, "hint": hint, "purpose": "freeseek" });
+        // In a task of its own: if the caller gives up meanwhile, the channel is still claimed,
+        // and reset as it drops.
+        tokio::spawn(async move {
+            let ok = rtc.request("open", params).await?;
+            let ch = ok["ch"].as_u64().ok_or_else(|| anyhow!("open replied without a channel: {ok}"))? as u32;
+            Ok(rtc.channel(ch, peer))
+        })
+        .await?
     }
 
     fn channel(&self, ch: u32, peer: String) -> Channel {
         let mut shared = self.shared();
         let state = shared.channels.entry(ch).or_insert_with(ChanState::new);
         let rx = state.rx.take().expect("a channel is claimed once");
-        Channel { ch, peer, rtc: self.clone(), credit: state.credit.clone(), rx, unreturned: 0, done: false }
+        Channel { ch, peer, rtc: self.clone(), credit: state.credit.clone(), rx, unreturned: 0, done: false, closed: AtomicBool::new(false) }
     }
 
     pub async fn topic_subscribe(&self, topic: &str) -> Result<mpsc::Receiver<TopicMessage>> {
@@ -417,10 +438,12 @@ impl Channel {
 
     /// Half-closes: we send nothing more.
     pub async fn close(&self) -> Result<()> {
+        self.closed.store(true, Ordering::Relaxed);
         self.rtc.request("close", json!({ "ch": self.ch })).await.map(drop)
     }
 
     pub async fn reset(&self) -> Result<()> {
+        self.closed.store(true, Ordering::Relaxed);
         self.rtc.request("reset", json!({ "ch": self.ch })).await.map(drop)
     }
 }

@@ -1,12 +1,18 @@
 //! rtc-node on loopback for tests: `FREESEEK_RTC_NODE` if set (a local libp2p-rtc build), else
 //! the nightly, downloaded.
 
+#![allow(dead_code)] // each test uses its part of this
+
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use freeseek_core::index::Index;
+use freeseek_core::peer::{Peer, Settings};
 use freeseek_core::rtc::client::Auth;
 use freeseek_core::rtc::supervisor::{Options, Supervisor};
 use freeseek_core::rtc::Rtc;
+use freeseek_core::transfer::{State, Transfers};
 use tokio::time::timeout;
 
 pub const T: Duration = Duration::from_secs(30);
@@ -37,3 +43,30 @@ pub async fn node(dir: &std::path::Path) -> (Supervisor, Rtc) {
     (sup, rtc)
 }
 
+pub fn write(path: &Path, bytes: &[u8]) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, bytes).unwrap();
+}
+
+pub async fn peer(dir: &Path, nick: &str, slots: usize) -> (Supervisor, Arc<Peer>) {
+    let (sup, rtc) = node(&dir.join("node")).await;
+    let index = Arc::new(Index::open(&dir.join("index.db")).unwrap());
+    let settings = Arc::new(Settings::new(nick, []));
+    let peer = Peer::start(rtc, index, settings, Arc::new(Transfers::default()), slots).await.unwrap();
+    (sup, peer)
+}
+
+pub async fn finished(transfers: &Transfers, id: u64) -> State {
+    let mut changes = transfers.watch();
+    timeout(Duration::from_secs(60), async {
+        loop {
+            let state = transfers.snapshot().into_iter().find(|t| t.id == id).unwrap().state;
+            if matches!(state, State::Done | State::Failed(_) | State::Cancelled) {
+                return state;
+            }
+            changes.changed().await.unwrap();
+        }
+    })
+    .await
+    .expect("transfer never finished")
+}

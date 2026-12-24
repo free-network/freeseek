@@ -1,7 +1,7 @@
 # freeseek
 
 Share folders and find files peer to peer, Soulseek-style: search everyone, browse a user's shares
-folder by folder, download files or whole folders, chat in rooms. No server: [Freenet](https://freenet.org)
+folder by folder, download files or whole folders from everyone who has them, link to them, chat in rooms. No server: [Freenet](https://freenet.org)
 holds the user directory and chat rooms, and [libp2p-rtc](https://github.com/free-network/libp2p-rtc)
 connects peers directly (hole-punched, or through metered relays) for searching, browsing and
 transfers. Runs on Linux, macOS (Apple silicon), Windows and Android.
